@@ -16,11 +16,14 @@ The reference implementation has three components on top of the shared library `
 
 The deterministic evaluation procedure is implemented in `off-core` as a pure function. The OVA is the service and tool around it: it manages trust policies, gathers and pins the inputs, calls the evaluator and returns the result.
 
+In wetransform's shared deployment, one OVA serves all organisations behind the OFF gateway (`off-gateway`), which authenticates callers (section 3.6). Private stacks and the free self-hosted light setup run their own OVA.
+
 ## 2 Users
 
 - **Agents** that need a fit-for-purpose decision before using a data asset, for example to select training data or to decide whether to submit or list a dataset.
 - **Data consumers and their applications**, as a service or in CI pipelines.
-- **Policy owners**, who maintain the organisation's trust policies.
+- **Platforms** (e.g. EUDR compliance platforms) that evaluate for their own customers and manage a trust policy per customer through the API.
+- **Policy owners**, who maintain their organisation's trust policies.
 
 ## 3 Responsibilities and scope of the first version
 
@@ -28,8 +31,9 @@ The first version implements the OFF core and no extensions. A profile, policy o
 
 ### 3.1 Trust policy store (Section 8.2)
 
-- **Versioned policies:** the OVA keeps the organisation's trust policies as versioned, immutable snapshots, each identified by id + digest.
-- **Admin-only changes:** only policy administrators may add a new version. Each change records who made it and when.
+- **Versioned policies:** the OVA keeps each organisation's trust policies as versioned, immutable snapshots, each identified by id + digest.
+- **Per organisation:** policies are kept apart by the organisation in the caller's token (`org`, 3.6). An organisation sees and pins only its own policies; a request that pins another organisation's policy is an evaluation error, as for a policy not in the store.
+- **Admin-only changes:** only policy administrators (`ova:policy-admin`) may add a new version. Each change records who made it (the caller's `sub`, a person or a machine) and when.
 - **Independent authorisation:** "the application MUST authorize the pinned policy independently of report content" (8.2). Policies are never taken from the OFC, from reports or from request content. A request can only pin a policy that is in the store.
 - **Updates and key removal** create a new version; old versions stay available so that earlier decisions can be reproduced (8.2).
 - **Building policies:**
@@ -71,10 +75,18 @@ The first version implements the OFF core and no extensions. A profile, policy o
   - `POST /evaluations` for supplied requests;
   - `POST /evaluations:build` for request building;
   - `GET /definitions/supported`;
-  - policy store administration, separately authenticated.
+  - policy store administration, with the role `ova:policy-admin` (3.6).
 - **CLI with the same functions:** `evaluate`, `build-and-evaluate`, `policy` (import, validate, diff, publish).
 - **Callers:** both the API and the CLI are suitable for agents and CI pipelines.
 - **Delivery:** as a container image and a runnable JAR.
+
+### 3.6 Authentication and tenancy
+
+- **No login of its own:** like the OFE (its PROJ-13) and the OFC (its PROJ-5), the OVA trusts the short-lived JWT of the OFF gateway and checks it against the gateway's JWKS. The contract is in the `off-gateway` briefing (3.2, 3.3): `ES256` or `RS256`, one fixed issuer, the OVA's own audience, `exp`, configured with the same kind of `…_GATEWAY_…` settings as the OFE and the OFC. In the light setup, tokens come from light's token tool.
+- **Claims it reads:** `sub` (the person or machine), `org` (the organisation's id) and `roles`; nothing else.
+- **Roles:** `ova:evaluate` for `POST /evaluations` and `POST /evaluations:build`; `ova:policy-admin` for policy administration. A missing or invalid token gets `401`, a token without the role `403`.
+- **Only roles are checked:** step-up sign-in for people, and which machine accounts may administer policies (paid plans, granted explicitly), are the gateway's decisions. Plans, quotas and metering never reach the OVA.
+- **Public without sign-in:** the OpenAPI document, `/livez` and `/readyz`.
 
 ## 4 Out of scope for the first version
 
@@ -88,7 +100,7 @@ The first version implements the OFF core and no extensions. A profile, policy o
 
 - **Language:** Java, the same version and build tool as `off-core` (to be confirmed at `/init`).
 - **Determinism:** for a given request and policy, the decision is the same on every run and every machine. The OVA adds no clock: `evaluatedAt` is explicit in every request, and the builder only sets it from the clock if the caller omits it.
-- **Data protection:** the OVA does not process data assets, only reports, profiles and policies. Policy administrators' identities are recorded with policy changes.
+- **Data protection:** the OVA does not process data assets, only reports, profiles and policies. Policy administrators are recorded with policy changes by their pseudonymous `sub`; the mapping to a person stays with the gateway.
 - **Factory runtime:** the Software Factory image ships Node and Python only, so a `.factory/Dockerfile` with a JDK is needed.
 
 ## 6 Success criteria
@@ -97,20 +109,22 @@ The first version implements the OFF core and no extensions. A profile, policy o
 - The OVA passes the `off-conformance` evaluator class through its CLI.
 - A request that pins a policy not in the store is an evaluation error. A policy can never be supplied through report or catalogue content.
 - The request builder pins negative reports and states its discovery scope in `limitations`.
+- A token without `ova:policy-admin` cannot add a policy version, and no organisation can see or pin another organisation's policy.
 
 ## 7 Candidate feature map
 
 | # | Feature | Depends on |
 | --- | --- | --- |
-| 1 | Trust policy store: versions, administrators, validation, JWKS import, diff | off-core |
+| 1 | Trust policy store: versions per organisation, administrators, validation, JWKS import, diff | off-core |
 | 2 | Resolvers: supplied files, OFC, configured HTTPS with Section 13 controls | off-core |
 | 3 | Evaluation of supplied requests, with plug-in configuration and supported-definition listing | 1, 2 |
 | 4 | Request building through OFC discovery | 2, 3 |
-| 5 | HTTP API | 3, 4 |
+| 5 | HTTP API with gateway authentication (3.6) | 3, 4 |
 | 6 | CLI | 3, 4 |
 
 ## 8 Open questions for `/init`
 
-- Authentication of API callers and policy administrators.
+- Whether `GET /definitions/supported` needs sign-in or is public.
+- Erasure: what happens to a person's `sub` in the records of immutable policy versions when that person asks for erasure.
 - Which definition plug-ins ship by default: the OFE's first definitions (schema conformity, attribute completeness) at least.
 - License, as for the other OFF repositories.
