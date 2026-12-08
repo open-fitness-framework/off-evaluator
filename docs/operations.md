@@ -134,8 +134,8 @@ The features that build them fix defaults, formats and limits, and update this l
 
 ## 11. One-time steps (human)
 
-- [ ] GitHub Actions allowed in the repo, GHCR not blocked (for PROJ-2)
-- [ ] After PROJ-2's first run: `delivery / Checks, Image, Test-Umgebung` and `delivery / Checks (Java 25)` added as required checks in the repository's ruleset
+- [x] GitHub Actions allowed in the repo, GHCR not blocked (for PROJ-2)
+- [x] After PROJ-2's first run: `delivery / Checks, Image, Test-Umgebung` and `delivery / Checks (Java 25)` added as required checks in the repository's ruleset
 - [ ] The combined deployment has taken over state (section 3), health components (4), secret names and settings (6) and resources (2)
 
 ## 12. Check by the factory
