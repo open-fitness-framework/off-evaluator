@@ -1,0 +1,31 @@
+# Weekly dependency updates (docs/stack.md): Maven (all modules through the parent POM), GitHub Actions
+# (including the factory-pipelines version in delivery.yml; raise the schema URL of the check
+# delivery-config in .factory/setup.json in the same PR) and Docker (base images in the Dockerfile, the
+# PostgreSQL image of the test environment).
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: build
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build

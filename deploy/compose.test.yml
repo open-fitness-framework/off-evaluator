@@ -1,0 +1,57 @@
+# deploy/compose.test.yml: test environment in CI (environments.test in .factory/delivery.json), from
+# factory-pipelines templates/compose.test.yml (v0.4.0). The freshly built image (IMAGE) with throwaway
+# services. All values here are test values, not secrets; the password and the health token are mounted
+# as files, as in the combined deployment (docs/operations.md, section 6).
+# The OVA is reachable at environments.test.url (http://localhost:8080).
+services:
+  db:
+    # Keep the major version equal to embedded-postgres-binaries.version in pom.xml
+    image: postgres:19-alpine@sha256:5486f5ec5895b1865a92723024e364ed90d09f3def5380251a0523df50608baa
+    environment:
+      POSTGRES_USER: ova
+      POSTGRES_DB: ova
+      POSTGRES_PASSWORD_FILE: /run/secrets/ova_db_password
+    secrets:
+      - ova_db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ova -d ova"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: ${IMAGE}
+    command: ["migrate"]
+    environment:
+      OVA_DATABASE_URL: jdbc:postgresql://db:5432/ova
+      OVA_DATABASE_USER: ova
+      OVA_DATABASE_PASSWORD_FILE: /run/secrets/ova_db_password
+    secrets:
+      - ova_db_password
+    depends_on:
+      db:
+        condition: service_healthy
+
+  ova:
+    image: ${IMAGE}
+    command: ["serve"]
+    environment:
+      OVA_DATABASE_URL: jdbc:postgresql://db:5432/ova
+      OVA_DATABASE_USER: ova
+      OVA_DATABASE_PASSWORD_FILE: /run/secrets/ova_db_password
+      HEALTH_TOKEN_FILE: /run/secrets/health_token
+    secrets:
+      - ova_db_password
+      - health_token
+    ports:
+      - "8080:8080"
+    mem_limit: 1g
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+secrets:
+  ova_db_password:
+    file: ./test-secrets/ova-db-password
+  health_token:
+    file: ./test-secrets/health-token
