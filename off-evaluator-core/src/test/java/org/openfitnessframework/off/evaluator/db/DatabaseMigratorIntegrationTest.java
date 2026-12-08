@@ -1,0 +1,98 @@
+package org.openfitnessframework.off.evaluator.db;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.List;
+import org.flywaydb.core.api.FlywayException;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+/** Runs the migration setup of {@code ova migrate} against embedded PostgreSQL. */
+class DatabaseMigratorIntegrationTest {
+
+  private static EmbeddedPostgres postgres;
+
+  @BeforeAll
+  static void startPostgres() throws IOException {
+    postgres = EmbeddedPostgres.start();
+  }
+
+  @AfterAll
+  static void stopPostgres() throws IOException {
+    postgres.close();
+  }
+
+  private static DatabaseSettings database(String name) throws SQLException {
+    try (Connection c = postgres.getPostgresDatabase().getConnection();
+        Statement s = c.createStatement()) {
+      s.execute("CREATE DATABASE " + name);
+    }
+    return new DatabaseSettings(postgres.getJdbcUrl("postgres", name), "postgres", "unused");
+  }
+
+  @Test
+  void shippedMigrationsApplyAndAreIdempotent() throws SQLException {
+    DatabaseSettings settings = database("shipped");
+    DatabaseMigrator migrator = new DatabaseMigrator();
+
+    MigrationOutcome first = migrator.migrate(settings);
+    MigrationOutcome second = migrator.migrate(settings);
+
+    assertThat(first.migrationsApplied()).isGreaterThanOrEqualTo(0);
+    assertThat(second.migrationsApplied()).isZero();
+    assertThat(second.schemaVersion()).isEqualTo(first.schemaVersion());
+  }
+
+  @Test
+  void appliesPendingMigrationsOnceInOrder() throws SQLException {
+    DatabaseSettings settings = database("probe");
+    DatabaseMigrator migrator = new DatabaseMigrator(List.of("classpath:db/test-migration"));
+
+    MigrationOutcome first = migrator.migrate(settings);
+    MigrationOutcome second = migrator.migrate(settings);
+
+    assertThat(first).isEqualTo(new MigrationOutcome(1, "1"));
+    assertThat(second).isEqualTo(new MigrationOutcome(0, "1"));
+    try (Connection c = postgres.getDatabase("postgres", "probe").getConnection();
+        Statement s = c.createStatement();
+        ResultSet rs = s.executeQuery("SELECT count(*) FROM migration_probe")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getInt(1)).isZero();
+    }
+  }
+
+  @Test
+  void failsWhenTheDatabaseIsUnreachable() throws IOException {
+    int closedPort;
+    try (ServerSocket socket = new ServerSocket(0)) {
+      closedPort = socket.getLocalPort();
+    }
+    DatabaseSettings settings =
+        new DatabaseSettings(
+            "jdbc:postgresql://127.0.0.1:" + closedPort + "/ova?connectTimeout=2",
+            "ova",
+            "test-only");
+
+    assertThatThrownBy(() -> new DatabaseMigrator().migrate(settings))
+        .isInstanceOf(FlywayException.class);
+  }
+
+  @Test
+  void neverShowsThePassword() {
+    DatabaseSettings settings =
+        new DatabaseSettings("jdbc:postgresql://db:5432/ova", "ova", "test-only-secret");
+
+    assertThat(settings.toString())
+        .contains("jdbc:postgresql://db:5432/ova", "ova")
+        .doesNotContain("test-only-secret");
+  }
+}
