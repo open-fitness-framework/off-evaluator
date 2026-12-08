@@ -1,6 +1,6 @@
 {
   "language": "en",
-  "install": "./mvnw -B -q -DskipTests install",
+  "install": "./mvnw -B -q validate",
   "preview": false,
   "checks": {
     "format": "./mvnw -B -q spotless:check",
