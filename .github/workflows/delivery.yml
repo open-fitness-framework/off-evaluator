@@ -1,0 +1,50 @@
+# .github/workflows/delivery.yml: the logic lives in factory-pipelines; here only the call.
+# Raising the version: Renovate or Dependabot opens a PR for it; raise the schema URL of the check
+# delivery-config in .factory/setup.json in the same PR.
+name: delivery
+
+on:
+  # pull_request and push are enabled by PROJ-2 (CI)
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action
+        type: choice
+        options: [deploy, rollback, restore]
+        default: deploy
+      environment:
+        description: Environment
+        type: choice
+        options: [staging, production]
+        default: staging
+      snapshot:
+        description: "Only restore: latest, YYYY-MM-DD or YYYY-MM-DDTHH:MM"
+        type: string
+        default: latest
+
+permissions:
+  # write: the k3s tier writes the state per environment to the branch factory-deploy
+  contents: write
+  packages: write
+  id-token: write
+  issues: write
+  pull-requests: write
+  # read: find the proofs of earlier runs (code state already verified) as artifacts
+  actions: read
+
+# A new push to a PR cancels its running checks. Runs on main and manual actions (their own group per run)
+# always finish; deploys queue per environment anyway.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  delivery:
+    uses: thorsten-reitz/factory-pipelines/.github/workflows/delivery.yml@v0.4.0
+    with:
+      config: .factory/delivery.json
+      action: ${{ inputs.action }}
+      environment: ${{ inputs.environment }}
+      snapshot: ${{ inputs.snapshot }}
+      # Java 21 (.java-version) runs in the main job, 25 in a job of its own with the checks only
+      java_versions: "21 25"

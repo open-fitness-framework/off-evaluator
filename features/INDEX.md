@@ -1,12 +1,36 @@
 # Features
 
-> Zentrale Übersicht. `/init` legt die Feature-Karte an, `/write-spec` die Specs, die Factory pflegt den Status.
+> Central overview. `/init` created the feature map, `/write-spec` writes the specs, the factory maintains the status.
 
-Nächste freie ID: PROJ-1
+Next free ID: PROJ-15
 
-| ID | Feature | Status | Ordner |
-|----|---------|--------|--------|
+| ID | Feature | Type | Status | Folder |
+|----|---------|------|--------|--------|
+| PROJ-1 | Conventions check | Platform | Planned | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
+| PROJ-2 | CI and test environment (Java 21/25 through factory-pipelines v0.4.0, image, PostgreSQL in compose, minimal `serve` and `migrate`) | Platform | Planned | [PROJ-2-ci-test](PROJ-2-ci-test/) |
+| PROJ-3 | Health check (`db`, `gateway-jwks`, `ofc`) | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
+| PROJ-4 | Trust policy store: PostgreSQL schema, write-once versions per organisation, change records outside the policy, validation with off-core, diff between versions, operator command to pseudonymise a `sub` | Product | Roadmap | |
+| PROJ-5 | Gateway authentication and policy administration API: gateway JWT and JWKS, `org` and the roles `ova:evaluate` and `ova:policy-admin`, list, read, diff and publish policy versions under `/v1/` | Product | Roadmap | |
+| PROJ-6 | Resolvers and retrieval controls: supplied files, policy store, OFC by digest (`/artifacts/sha256/…`, `/v1/artifacts/resolve`), configured HTTPS locations, one fetcher with the Section 13 controls, `410` noted, bounded cache by digest | Product | Roadmap | |
+| PROJ-7 | Evaluation of supplied requests: supported definitions (built-in example plug-in, generic-only definitions shipped at exact digests), public `GET /v1/definitions/supported`, `POST /v1/evaluations` with decision, pinned request and evaluation record, decision `id` and `decidedAt`, in-flight byte budget | Product | Roadmap | |
+| PROJ-8 | Policy drafts from JWKS URLs and the OFC issuer directory: EC P-256 keys only, `allowedDefinitions` chosen by an administrator, diff before publishing | Product | Roadmap | |
+| PROJ-9 | CLI and conformance adapter: `ova evaluate` from files without a database, `ova policy` (import, validate, diff, publish), adapter for off-conformance protocol v1 class `core-evaluator` | Product | Roadmap | |
+| PROJ-10 | Release through the factory-pipelines release component: image (amd64, arm64) and runnable JAR with `SHA256SUMS`, approval on `release`, publish rehearsal on `v0.1.0-rc.1` | Product | Roadmap | |
+| PROJ-11 | Request building through OFC discovery: profile by id + digest or purpose (`PROFILE_AMBIGUOUS`, `PROFILE_NOT_FOUND`), all reports by asset with `withdrawn=include`, pinning, stated discovery scope in `limitations`, `POST /v1/evaluations:build`, `ova build-and-evaluate` | Product | Roadmap | |
+| PROJ-12 | Open trust: `trust: "open"` in request building, a policy generated from the OFC issuer directory, stored as generated and pinned, stated in `limitations` | Product | Roadmap | |
+| PROJ-13 | Application observability: JSON logs with request ids and an event catalogue in resources, Prometheus metrics on a management port | Product | Roadmap | |
+| PROJ-14 | Specification examples end to end against the OFC example environment: the six documented requests from supplied and built requests, the clinical-trial guide as UNSUPPORTED_EXTENSION | Product | Roadmap | |
 
-**Bau-Reihenfolge:** _wird mit `/init` festgelegt_
+**Build order:**
+```
+P0: PROJ-1 → PROJ-2 → PROJ-4 → PROJ-5 → PROJ-6 → PROJ-7
+P1: PROJ-3 (after PROJ-6) ∥ PROJ-8 (after PROJ-5, PROJ-6) → PROJ-9 (after PROJ-7, PROJ-8) → PROJ-10 (after PROJ-3, PROJ-9)
+P2: PROJ-11 (after PROJ-7, PROJ-9 and the off-core release with off-core PROJ-18) → PROJ-12 (after PROJ-8, PROJ-11) ∥ PROJ-13 (after PROJ-7) → PROJ-14 (after PROJ-11)
+Product features start as soon as PROJ-2 is done and off-core 0.2.0 is on Maven Central.
+```
 
-**Status:** Roadmap (geplant) → Planned (Spec fertig) → Architected → In Progress → In Review → Approved (QA bestanden) → Deployed
+Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6 · PROJ-9 ← 7, 8 · PROJ-10 ← 3, 9 · PROJ-11 ← 6, 7, 9, off-core PROJ-18 released · PROJ-12 ← 8, 11 · PROJ-13 ← 5, 7 · PROJ-14 ← 7, 11
+
+PROJ-10 (release) is specified as soon as PROJ-9 is, so that the release path is tested long before the first real tag.
+
+**Status:** `Roadmap` (no spec yet) → `Planned` (spec written) → `Done` (merged; the factory sets it on the default branch). The progress in between is shown on the board.

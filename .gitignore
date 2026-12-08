@@ -3,3 +3,10 @@ node_modules/
 .env.*
 !.env.example
 .DS_Store
+target/
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
