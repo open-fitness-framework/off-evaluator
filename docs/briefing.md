@@ -114,7 +114,7 @@ The first version implements the OFF core and no extensions (Section 2.2). A pro
   - its own entry point, because its `evaluate --case` differs from the OVA's own `evaluate`. off-core's `off-conformance-adapter` is the model;
   - the case's `authorizedTrustPolicies` stand in for the policy store, and `decidedAt` equals `evaluatedAt`.
 - **Callers:** both the API and the CLI are suitable for agents and CI pipelines.
-- **Delivery,** released like the OFE (PROJ-16) and the OFC (PROJ-14):
+- **Delivery,** released like the OFE (PROJ-16) and the OFC (PROJ-14), with the lessons of 3.8:
   - the image `ghcr.io/open-fitness-framework/off-evaluator` for `linux/amd64` and `linux/arm64`, tagged `X.Y.Z` and `X.Y`, never `latest`;
   - the runnable JAR and `SHA256SUMS` on the GitHub Release;
   - one tag and one approval in the GitHub environment `release`.
@@ -153,6 +153,34 @@ The OVA follows the OFE (PROJ-3, PROJ-15) and the OFC (PROJ-3, PROJ-13):
 - **Metrics:** Prometheus on management port 9464, off by default (`OVA_METRICS_ENABLED`, `OVA_METRICS_PORT`). No organisation or `sub` as a label.
 - **Secrets** come as mounted files (`…_FILE`).
 
+### 3.8 CI and release
+
+These are the lessons of off-core, off-engine and off-catalogue up to 2026-12-08. The shared parts are meant to move into factory-pipelines; until they exist there, the OVA sets them up itself.
+
+- **CI from PROJ-2 on,** modelled on off-core's `ci.yml`:
+  - **Docs-only:** an in-job docs-only check (off-core `.github/scripts/docs-only`) instead of `paths-ignore`, so that required checks still report success. Two fixes over off-core's script:
+    - `git diff --no-renames`, so that a file moved into `docs/` still counts as a change to code;
+    - no test reads `docs/` or `features/`. The OFE and the OFC check an event catalogue in `docs/operations.md`, so a docs-only change there skips the test that checks it. The OVA keeps such catalogues in resources.
+  - **Maven:**
+    - a cache with `restore-keys` that includes `~/.m2/wrapper`;
+    - retries in `.mvn/maven.config`, and `.mvn/wgetrc` for the wrapper's download in the Dockerfile. Maven Central rate-limits with `429`.
+  - **Runs:** concurrency per pull request with `cancel-in-progress`, and timeouts on every job.
+  - **Checks:** `.factory/setup.json` runs `format` and `verify`, plus the platform checks. Separate `lint` and `test` checks run the test suite a second time, as in off-core and off-catalogue.
+  - **JDK matrix 21 and 25.** Its checks are required in the repository's ruleset from the first CI pull request on.
+- **Time in tests:** time-dependent code takes a `Clock`, and tests use a fixed one. The OFC's test of the 60-second token tolerance failed at random in a release dry run.
+- **Release** (feature 7 in section 7), specified right after the API and the CLI, not as the last feature:
+  - **Targets** as in 3.5: image on GHCR, runnable JAR and `SHA256SUMS` on the GitHub Release. Maven Central only if other tools embed the OVA (section 8).
+  - **Scripts:** the shared release component of factory-pipelines if it exists by then. Otherwise off-catalogue's `scripts/release/` and `release.yml` as of its v0.1.1, which contains the fixes from its first release, with its own registry client replaced by skopeo as in off-engine.
+  - **From off-catalogue's first release,** where the tag `v0.1.0` failed twice in the publish job and 0.1.1 was the first complete release:
+    - results go through `$GITHUB_OUTPUT`, annotations to stderr; the script tests run with `GITHUB_ACTIONS=true`, and their fake registry sends lower-case headers as GHCR does;
+    - registry operations use skopeo; a registry read that fails is an error, and only a real `404` means "not published";
+    - the run first checks that the `release` environment, its secrets and registry access work, before the long build;
+    - **publish rehearsal:** before the first real tag, the whole publish path runs once on a pre-release tag (e.g. `v0.1.0-rc.1`) to a separate image name. The acceptance criteria that could otherwise only be checked after the release are checked there;
+    - the next-SNAPSHOT pull request is opened with a token whose pull requests start CI (e.g. a GitHub App); otherwise the runbook names the close-and-reopen step.
+  - **Fix forward:** a publish that fails after the tag is fixed in the next patch version. Tags are never moved or deleted, and the tag rules have no admin bypass.
+  - **After the first release:** the GHCR package is made public, and `docs/operations.md` records every manual step of the release.
+- **Performance gate:** none in the first version. If one is added, it measures on a database at rest after a warm-up, as the OFC does (its PROJ-10, AC-21).
+
 ## 4 Out of scope for the first version
 
 - Extensions E1 to E5. E4 (credential status, `statusChecks` in decisions) and E2 (retrieval of supporting evidence) come first, then E1, E3 and E5.
@@ -178,7 +206,8 @@ The OVA follows the OFE (PROJ-3, PROJ-15) and the OFC (PROJ-3, PROJ-13):
   - The Software Factory image ships Node and Python only. A `.factory/Dockerfile` adds `openjdk-21-jdk-headless` on `software-factory-job:latest`, as in the OFE and the OFC.
   - Factory jobs have no Docker daemon, so factory tests run in process: embedded PostgreSQL if the store uses PostgreSQL, and a stub OFC serving the specification's examples.
   - The OFC example environment (`deploy/compose.examples.yml` of off-catalogue v0.1.1) runs only in CI.
-- **Pipelines:** factory-pipelines v0.3.2, as in the OFE and the OFC; Java support exists only from v0.3.1. The `/init` skill still names v0.1.0.
+- **Pipelines:** factory-pipelines v0.3.2, as in the OFE and the OFC; Java support exists only from v0.3.1. The `/init` skill pins v0.3.2 since software-factory#40. The `templates/delivery.yml` of the tag v0.3.2 still calls `@v0.3.1`; the OVA's caller workflow calls `@v0.3.2`.
+- **CI and release:** as in 3.8.
 - **Operations,** as in the OFE and the OFC:
   - only the `test` environment;
   - platform specs PROJ-1 to PROJ-3 only; PROJ-4 to PROJ-7 belong to the combined deployment;
@@ -199,10 +228,12 @@ The OVA follows the OFE (PROJ-3, PROJ-15) and the OFC (PROJ-3, PROJ-13):
 - The request builder pins negative and withdrawn reports and states its discovery scope in `limitations`.
 - A token without `ova:policy-admin` cannot add a policy version, and no organisation can see or pin another organisation's policy.
 - Pseudonymising a `sub` changes no policy digest.
+- A pull request that changes only documentation finishes CI within a minute and still satisfies the required checks.
+- The first release (0.1.0) publishes from its tag in one run, after a successful publish rehearsal (3.8).
 
 ## 7 Candidate feature map
 
-Product features follow the platform specs PROJ-1 to PROJ-3.
+Product features follow the platform specs PROJ-1 to PROJ-3. PROJ-2 sets up CI as in 3.8.
 
 | # | Feature | Depends on |
 | --- | --- | --- |
@@ -212,9 +243,11 @@ Product features follow the platform specs PROJ-1 to PROJ-3.
 | 4 | Request building through OFC discovery | 2, 3, the off-core change of 3.3 |
 | 5 | HTTP API with gateway authentication (3.6) | 3, 4 |
 | 6 | CLI and conformance adapter | 3, 4 |
-| 7 | Logs and metrics (3.7) | 5 |
-| 8 | Specification examples end to end against the OFC example environment | 4, 5 |
-| 9 | Release: image and runnable JAR | 5, 6 |
+| 7 | Release: image and runnable JAR, with publish rehearsal (3.8) | 5, 6 |
+| 8 | Logs and metrics (3.7) | 5 |
+| 9 | Specification examples end to end against the OFC example environment | 4, 5 |
+
+Feature 7 is specified as soon as 5 and 6 are, so that the release path is tested long before the first real tag.
 
 ## 8 Open questions for `/init`
 
@@ -237,3 +270,5 @@ Product features follow the platform specs PROJ-1 to PROJ-3.
   This briefing keeps policies per organisation, changed only by policy administrators and never taken from the OFC. Recommended: the first version stays as described here, with the issuer directory as a source for drafts. Then either `off-design` is aligned, or personal and automatic lists become later features.
 - **The off-core change for request building (3.3):** who specifies it in off-core, and when it is released.
 - **Route to the OFC** (`OVA_OFC_BASE_URL`): directly inside the deployment or through the gateway. Decided with the combined deployment.
+- **Maven Central.** Recommended: no, as for the OFC. The OVA is a service and a CLI, so image and JAR suffice. Publish modules only if another tool is to embed the OVA. Maven Central needs signing keys, the Central Portal token and a second publish path.
+- **Shared CI and release components.** Recommended: the OVA sets up its own CI in PROJ-2, modelled on off-core's. For the release (feature 7) it uses the shared component of factory-pipelines if it exists by the time feature 7 is specified, and off-catalogue's scripts otherwise.
