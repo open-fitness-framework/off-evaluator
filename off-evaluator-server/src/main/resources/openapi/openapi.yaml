@@ -1,0 +1,78 @@
+openapi: 3.1.1
+info:
+  title: OFF Evaluator (OVA)
+  summary: Trust policies and fitness decisions of the Open Fitness Framework.
+  description: >-
+    The OFF Evaluator keeps each organisation's trust policies ("Assessors you trust"), builds
+    evaluation requests from the OFF Catalogue and produces fitness decisions. This version
+    serves the operational endpoints only; the API under /v1/ follows with later features.
+  version: 0.1.0
+  license:
+    name: Apache License 2.0
+    identifier: Apache-2.0
+servers:
+  - url: /
+paths:
+  /livez:
+    get:
+      operationId: getLivez
+      summary: Report that the process runs
+      description: Answers 200 while the process runs, even if a dependency is down. No details.
+      tags: [Operations]
+      security: []
+      responses:
+        "200":
+          description: The process runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+  /readyz:
+    get:
+      operationId: getReadyz
+      summary: Report whether the OVA can serve requests
+      description: >-
+        Answers 200 when every critical dependency answers (the policy store database), 503
+        otherwise. No details about components or errors.
+      tags: [Operations]
+      security: []
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+        "503":
+          description: Not ready; a critical dependency does not answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+  /openapi.json:
+    get:
+      operationId: getOpenApiDocument
+      summary: Get this OpenAPI document
+      tags: [Operations]
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI 3.1 document of this API, as JSON.
+          content:
+            application/json:
+              schema:
+                type: object
+tags:
+  - name: Operations
+    description: Probes and the API description; public, no sign-in.
+components:
+  schemas:
+    ProbeStatus:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [up, down]
+          description: "`up` with HTTP 200, `down` with HTTP 503."
