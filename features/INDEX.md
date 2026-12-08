@@ -6,7 +6,7 @@ Next free ID: PROJ-15
 
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
-| PROJ-1 | Conventions check | Platform | Planned | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
+| PROJ-1 | Conventions check | Platform | Done | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
 | PROJ-2 | CI and test environment (Java 21/25 through factory-pipelines v0.4.0, image, PostgreSQL in compose, minimal `serve` and `migrate`) | Platform | Planned | [PROJ-2-ci-test](PROJ-2-ci-test/) |
 | PROJ-3 | Health check (`db`, `gateway-jwks`, `ofc`) | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
 | PROJ-4 | Trust policy store: PostgreSQL schema, write-once versions per organisation, change records outside the policy, validation with off-core, diff between versions, operator command to pseudonymise a `sub` | Product | Roadmap | |
