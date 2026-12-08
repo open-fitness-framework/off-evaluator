@@ -15,9 +15,21 @@
 
   <properties>
     <maven.deploy.skip>true</maven.deploy.skip>
+    <!-- The E2E tests need the test environment (BASE_URL); they run only with the profile e2e -->
+    <skipTests>true</skipTests>
   </properties>
 
   <dependencies>
+    <dependency>
+      <groupId>tools.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.networknt</groupId>
+      <artifactId>json-schema-validator</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.jspecify</groupId>
       <artifactId>jspecify</artifactId>
@@ -33,4 +45,13 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
+  <profiles>
+    <profile>
+      <!-- .factory/setup.json "e2e": ./mvnw -B -pl off-evaluator-e2e -Pe2e verify (BASE_URL required) -->
+      <id>e2e</id>
+      <properties>
+        <skipTests>false</skipTests>
+      </properties>
+    </profile>
+  </profiles>
 </project>
