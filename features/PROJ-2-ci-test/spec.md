@@ -8,9 +8,8 @@
 - PROJ-1 (Conventions check)
 
 ## Prerequisites (human)
-- [ ] GitHub Actions is allowed in the repo, including reusable workflows from `thorsten-reitz/factory-pipelines` (Settings → Actions → General)
-- [ ] GitHub Packages (GHCR) is not blocked for the repo or organization
-- [ ] After the first run on this spec's PR: `delivery / Checks, Image, Test-Umgebung` and `delivery / Checks (Java 25)` added as required checks in the repository's ruleset (`docs/operations.md`, section 11)
+- [x] GitHub Actions is allowed in the repo, including reusable workflows from `thorsten-reitz/factory-pipelines` (Settings → Actions → General)
+- [x] GitHub Packages (GHCR) is not blocked for the repo or organization
 
 ## User Stories
 - As the project owner I want every pull request to run checks on Java 21 and 25, the image build and E2E tests against exactly the built image automatically so that I only merge tested changes.
@@ -50,6 +49,7 @@
 - `deploy/compose.test.yml` from `factory-pipelines/templates/compose.test.yml`, `.dockerignore` from `templates/dockerignore`. In the test environment the OVA is reachable at `environments.test.url` (`http://localhost:8080`); the health token and the database password are mounted as files.
 - Database migrations run in the test environment as the `migrate` service before the OVA (`ova migrate`).
 - `Dockerfile` following the stack pack `java-maven`: build stage `eclipse-temurin:21-jdk` with `--platform=$BUILDPLATFORM` and `WGETRC=/src/.mvn/wgetrc ./mvnw -B -q -DskipTests package`, runtime `eclipse-temurin:21-jre`, base images pinned by digest. `image.platforms` in `.factory/delivery.json` stays `linux/amd64` for pull requests; the release (PROJ-10) builds `linux/amd64` and `linux/arm64`.
+- After the first run on this spec's PR, `delivery / Checks, Image, Test-Umgebung` and `delivery / Checks (Java 25)` become required checks in the ruleset "[tf] Require PR and status checks" (`docs/operations.md`, section 11). This is a step for the project owner, not a prerequisite: the checks only exist once this PR has run.
 
 ## Open Questions
 - [ ] _none_
