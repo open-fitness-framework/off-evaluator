@@ -531,7 +531,8 @@ class PolicyStoreIntegrationTest {
 
     assertThatThrownBy(() -> store.retire(ORG_A, VersionRef.byVersion(EXAMPLE_ID, "3"), BOB))
         .isInstanceOf(StoreUnavailableException.class)
-        .hasMessage("the policy store is unavailable");
+        .hasMessage("the policy store is unavailable (SQL state P0001)")
+        .hasNoCause();
 
     assertThat(store.authorizedSet(ORG_A)).hasSize(1);
     assertThat(TestStore.count(database, "SELECT count(*) FROM policy_version WHERE retired"))
@@ -544,7 +545,9 @@ class PolicyStoreIntegrationTest {
     failInsertsOf("published");
 
     assertThatThrownBy(() -> store.add(ORG_A, example(), PolicyKind.PUBLISHED, ALICE))
-        .isInstanceOf(StoreUnavailableException.class);
+        .isInstanceOf(StoreUnavailableException.class)
+        .hasMessageNotContaining(ALICE)
+        .hasNoCause();
 
     assertThat(versions()).isZero();
     assertThat(records()).isZero();
@@ -583,7 +586,10 @@ class PolicyStoreIntegrationTest {
             () -> down.retire(ORG_A, ref, ALICE),
             () -> down.pseudonymise(ALICE));
     for (Runnable call : calls) {
-      assertThatThrownBy(call::run).isInstanceOf(StoreUnavailableException.class);
+      assertThatThrownBy(call::run)
+          .isInstanceOf(StoreUnavailableException.class)
+          .satisfies(
+              e -> assertThat(((StoreUnavailableException) e).sqlState()).isEqualTo("08001"));
     }
   }
 

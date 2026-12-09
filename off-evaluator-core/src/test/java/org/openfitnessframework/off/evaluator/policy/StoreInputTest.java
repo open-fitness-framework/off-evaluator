@@ -29,6 +29,22 @@ class StoreInputTest {
   }
 
   @Test
+  void storeUnavailableKeepsOnlyTheSqlState() {
+    StoreUnavailableException withoutState =
+        new StoreUnavailableException(new IllegalStateException("bound value"));
+
+    assertThat(withoutState).hasMessage("the policy store is unavailable").hasNoCause();
+    assertThat(withoutState.sqlState()).isNull();
+    assertThat(
+            new StoreUnavailableException(
+                    new RuntimeException(new java.sql.SQLException("bound value", "23505")))
+                .getMessage())
+        .isEqualTo("the policy store is unavailable (SQL state 23505)");
+    assertThat(new StoreUnavailableException(new java.sql.SQLException("no state")).sqlState())
+        .isNull();
+  }
+
+  @Test
   void kindsHaveTheirStoredNames() {
     assertThat(PolicyKind.fromCode("published")).isEqualTo(PolicyKind.PUBLISHED);
     assertThat(PolicyKind.fromCode("generated")).isEqualTo(PolicyKind.GENERATED);
