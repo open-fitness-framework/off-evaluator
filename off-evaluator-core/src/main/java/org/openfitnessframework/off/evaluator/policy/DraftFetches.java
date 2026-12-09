@@ -1,0 +1,189 @@
+package org.openfitnessframework.off.evaluator.policy;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.openfitnessframework.off.evaluator.fetch.FetchFailure;
+import org.openfitnessframework.off.evaluator.fetch.FetchLocation;
+import org.openfitnessframework.off.evaluator.fetch.FetchResult;
+import org.openfitnessframework.off.evaluator.fetch.Fetcher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The fetches of one draft call (PROJ-8, AC-21 to AC-23): each URL at most once, at most {@link
+ * #PARALLEL} at a time, each on a virtual thread through the one fetcher, nothing cached beyond the
+ * call. After the call's deadline no fetch starts, and every open one is cancelled and counts as a
+ * timeout. Used by one thread; the fetches run on their own threads.
+ */
+final class DraftFetches implements AutoCloseable {
+
+  /** Most fetches of one call at the same time. */
+  static final int PARALLEL = 8;
+
+  /** Log source of a JWKS fetch. */
+  static final String JWKS = "jwks";
+
+  /** Log source of a directory fetch. */
+  static final String DIRECTORY = "ofc-directory";
+
+  private static final Logger LOG = LoggerFactory.getLogger(DraftFetches.class);
+  private static final FetchResult TIMEOUT = new FetchResult.Failed(FetchFailure.TIMEOUT);
+
+  private final Fetcher fetcher;
+  private final long deadline;
+  private final Semaphore permits = new Semaphore(PARALLEL, true);
+  private final Map<FetchLocation, Pending> pending = new LinkedHashMap<>();
+
+  /** One fetch: its answer once known, and the thread that fetches. */
+  private record Pending(
+      CompletableFuture<FetchResult> answer,
+      Thread thread,
+      FetchLocation location,
+      String source,
+      long start) {}
+
+  /**
+   * Creates the fetches of one call.
+   *
+   * @param fetcher the one fetcher with the draft limits
+   * @param deadline the call's deadline, in {@link System#nanoTime()}
+   */
+  DraftFetches(Fetcher fetcher, long deadline) {
+    this.fetcher = fetcher;
+    this.deadline = deadline;
+  }
+
+  /**
+   * Starts fetching a location, unless it was started before in this call.
+   *
+   * @param location the location
+   * @param source {@link #JWKS} or {@link #DIRECTORY}, for the log
+   */
+  void start(FetchLocation location, String source) {
+    if (pending.containsKey(location)) {
+      return;
+    }
+    CompletableFuture<FetchResult> answer = new CompletableFuture<>();
+    long start = System.nanoTime();
+    Thread thread =
+        Thread.ofVirtual()
+            .name("ova-draft-fetch")
+            .unstarted(() -> run(answer, location, source, start));
+    pending.put(location, new Pending(answer, thread, location, source, start));
+    if (pastDeadline()) {
+      finish(answer, TIMEOUT, location, source, start);
+      return;
+    }
+    thread.start();
+  }
+
+  private void run(
+      CompletableFuture<FetchResult> answer, FetchLocation location, String source, long start) {
+    try {
+      permits.acquire();
+    } catch (InterruptedException e) {
+      finish(answer, TIMEOUT, location, source, start);
+      return;
+    }
+    try {
+      if (pastDeadline()) {
+        finish(answer, TIMEOUT, location, source, start);
+        return;
+      }
+      String accept =
+          source.equals(JWKS) ? "application/jwk-set+json, application/json" : "application/json";
+      finish(answer, fetcher.get(location, accept), location, source, start);
+    } catch (RuntimeException e) {
+      finish(answer, new FetchResult.Failed(FetchFailure.CONNECT_FAILED), location, source, start);
+    } finally {
+      permits.release();
+    }
+  }
+
+  /**
+   * Waits for the answer of a started location, at most until the call's deadline.
+   *
+   * @param location the location
+   * @return the answer; a timeout if the deadline passed first
+   * @throws InterruptedException if the calling thread is interrupted
+   */
+  FetchResult result(FetchLocation location) throws InterruptedException {
+    Pending p = pending.get(location);
+    if (p == null) {
+      throw new IllegalStateException("not started");
+    }
+    long remaining = deadline - System.nanoTime();
+    try {
+      return p.answer().get(Math.max(0, remaining), TimeUnit.NANOSECONDS);
+    } catch (TimeoutException e) {
+      finish(p.answer(), TIMEOUT, p.location(), p.source(), p.start());
+      p.thread().interrupt();
+      return p.answer().join();
+    } catch (ExecutionException e) {
+      throw new IllegalStateException("a fetch failed unexpectedly", e);
+    }
+  }
+
+  /**
+   * The number of distinct locations fetched or asked for in this call.
+   *
+   * @return the count
+   */
+  int count() {
+    return pending.size();
+  }
+
+  /** Cancels every fetch still open; their answers count as timeouts. */
+  @Override
+  public void close() {
+    List<Pending> open = new ArrayList<>(pending.values());
+    for (Pending p : open) {
+      if (!p.answer().isDone()) {
+        finish(p.answer(), TIMEOUT, p.location(), p.source(), p.start());
+        p.thread().interrupt();
+      }
+    }
+  }
+
+  private boolean pastDeadline() {
+    return System.nanoTime() - deadline >= 0;
+  }
+
+  /** Completes an answer once; whoever completes it writes the one log line of the fetch. */
+  private static void finish(
+      CompletableFuture<FetchResult> answer,
+      FetchResult result,
+      FetchLocation location,
+      String source,
+      long start) {
+    if (answer.complete(result)) {
+      LOG.info(
+          "draft fetch source={} scheme={} host={} path={} answer={} durationMs={}",
+          source,
+          location.scheme(),
+          location.host(),
+          location.path(),
+          logText(result),
+          (System.nanoTime() - start) / 1_000_000);
+    }
+  }
+
+  private static String logText(FetchResult result) {
+    return switch (result) {
+      case FetchResult.Fetched ok -> "status " + ok.status();
+      case FetchResult.Failed failed ->
+          switch (failed.failure()) {
+            case REDIRECT, HTTP_STATUS -> "status " + failed.status();
+            case TOO_LARGE -> "too-large";
+            default -> DraftCause.of(failed.failure());
+          };
+    };
+  }
+}

@@ -103,4 +103,43 @@ class FetchLocationTest {
         .isNotEqualTo(FetchLocation.base("https://b.example/", RULES))
         .isNotEqualTo("https://a.example/");
   }
+
+  // --- PROJ-8: URLs an administrator names, and the OFC issuer directory --------------------
+
+  @Test
+  void namedUrlsAreFetchedWithoutTheirFragment() {
+    FetchLocation named = FetchLocation.named("https://a.example/jwks?v=1#main", RULES);
+    assertThat(named.uri().toString()).isEqualTo("https://a.example/jwks?v=1");
+    assertThat(named.toString()).isEqualTo("https://a.example/jwks");
+    assertThat(FetchLocation.named("http://internal.test:8080/k", RULES).path()).isEqualTo("/k");
+  }
+
+  @Test
+  void refusesNamedUrlsThatBreakTheRules() {
+    for (String bad : List.of("jwks.json", "urn:x:y", "https://", "https://a b/", "%")) {
+      assertThat(FetchLocation.namedProblem(bad, RULES))
+          .as(bad)
+          .contains(FetchLocation.NamedProblem.NOT_ABSOLUTE);
+    }
+    for (String bad :
+        List.of("ftp://a.example/", "http://a.example/", "https://user@a.example/jwks")) {
+      assertThat(FetchLocation.namedProblem(bad, RULES))
+          .as(bad)
+          .contains(FetchLocation.NamedProblem.NOT_ALLOWED);
+    }
+    assertThatThrownBy(() -> FetchLocation.named("http://a.example/", RULES))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void asksTheDirectoryWithThePercentEncodedIssuer() {
+    FetchLocation base = FetchLocation.base("https://gateway.example/ofc/", RULES);
+    FetchLocation entry = base.issuers("https://a.example/i ss/ü?x=1#f~-._");
+    assertThat(entry.uri().toString())
+        .isEqualTo(
+            "https://gateway.example/ofc/v1/issuers?issuer="
+                + "https%3A%2F%2Fa.example%2Fi%20ss%2F%C3%BC%3Fx%3D1%23f~-._");
+    assertThat(entry.path()).isEqualTo("/ofc/v1/issuers");
+    assertThat(entry.toString()).doesNotContain("issuer=");
+  }
 }

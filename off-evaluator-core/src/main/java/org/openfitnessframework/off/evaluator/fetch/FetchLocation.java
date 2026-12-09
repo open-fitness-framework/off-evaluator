@@ -2,15 +2,18 @@ package org.openfitnessframework.off.evaluator.fetch;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /**
- * A URL the fetcher may be asked for, checked against the {@link FetchRules}. Only two kinds exist:
- * a configured base (the OFC, a mirror, an {@code id} prefix), from which artifact addresses are
- * built, and an artifact {@code id} under a configured prefix. No location is ever built from the
- * content of an answer.
+ * A URL the fetcher may be asked for, checked against the {@link FetchRules}. Only these kinds
+ * exist: a configured base (the OFC, a mirror, an {@code id} prefix), from which artifact and
+ * directory addresses are built, an artifact {@code id} under a configured prefix, and a URL that
+ * an administrator named in a policy draft (PROJ-8). No location is ever built from the content of
+ * an answer.
  */
 public final class FetchLocation {
 
@@ -112,6 +115,101 @@ public final class FetchLocation {
       throw new IllegalArgumentException("the URL cannot be fetched");
     }
     return Optional.of(new FetchLocation(target, address));
+  }
+
+  /** Why a URL named by a caller cannot be fetched (PROJ-8, AC-6). */
+  public enum NamedProblem {
+    /** Not an absolute URL with a host. */
+    NOT_ABSOLUTE,
+    /**
+     * User information, a scheme other than {@code https}, or {@code http} for a host not listed.
+     */
+    NOT_ALLOWED
+  }
+
+  /**
+   * Checks a URL that a caller named, e.g. the JWKS URL of an issuer in a policy draft.
+   *
+   * @param url the URL as given
+   * @param rules the fetch rules
+   * @return what is wrong with it, empty if it may be fetched
+   */
+  public static Optional<NamedProblem> namedProblem(String url, FetchRules rules) {
+    URI uri = parse(withoutFragment(url));
+    if (uri == null
+        || !uri.isAbsolute()
+        || uri.isOpaque()
+        || uri.getHost() == null
+        || uri.getHost().isEmpty()) {
+      return Optional.of(NamedProblem.NOT_ABSOLUTE);
+    }
+    return rules.urlProblem(uri).isPresent()
+        ? Optional.of(NamedProblem.NOT_ALLOWED)
+        : Optional.empty();
+  }
+
+  /**
+   * The location of a URL that a caller named, fetched without its fragment; a query string is
+   * kept. Never used for a URL taken from an answer.
+   *
+   * @param url the URL as given
+   * @param rules the fetch rules
+   * @return the location
+   * @throws IllegalArgumentException if {@link #namedProblem} finds a problem
+   */
+  public static FetchLocation named(String url, FetchRules rules) {
+    Optional<NamedProblem> problem = namedProblem(url, rules);
+    if (problem.isPresent()) {
+      throw new IllegalArgumentException("the URL cannot be fetched: " + problem.get());
+    }
+    String address = withoutFragment(url);
+    return new FetchLocation(Objects.requireNonNull(parse(address)), address);
+  }
+
+  /**
+   * The issuer directory entry of an issuer under this OFC base: {@code
+   * <base>v1/issuers?issuer=<issuer, percent-encoded as UTF-8>} (PROJ-8, AC-9).
+   *
+   * @param issuer the issuer URI, exactly as in the request
+   * @return the location
+   */
+  public FetchLocation issuers(String issuer) {
+    String address = text + "v1/issuers?issuer=" + percentEncode(issuer);
+    return new FetchLocation(URI.create(address), address);
+  }
+
+  private static String withoutFragment(String url) {
+    int hash = url.indexOf('#');
+    return hash >= 0 ? url.substring(0, hash) : url;
+  }
+
+  private static @Nullable URI parse(String text) {
+    try {
+      return new URI(text);
+    } catch (URISyntaxException e) {
+      return null;
+    }
+  }
+
+  /** Percent-encodes every byte of the UTF-8 form except the unreserved characters of RFC 3986. */
+  static String percentEncode(String value) {
+    StringBuilder out = new StringBuilder();
+    for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
+      int c = b & 0xff;
+      if ((c >= 'A' && c <= 'Z')
+          || (c >= 'a' && c <= 'z')
+          || (c >= '0' && c <= '9')
+          || c == '-'
+          || c == '.'
+          || c == '_'
+          || c == '~') {
+        out.append((char) c);
+      } else {
+        out.append('%').append(Character.toUpperCase(Character.forDigit(c >> 4, 16)));
+        out.append(Character.toUpperCase(Character.forDigit(c & 0xf, 16)));
+      }
+    }
+    return out.toString();
   }
 
   /**
