@@ -25,9 +25,9 @@ Server provisioning: none in this project (no hosts of its own; `provisioning` i
 - **Image:** the CI image built by the delivery pipeline is for `linux/amd64` only (`image.platforms` in `.factory/delivery.json`) and is never pushed, because there is no staging. The published multi-platform image (`linux/amd64`, `linux/arm64`) comes from the release component (PROJ-10).
 - **Ports:** HTTP API on container port `8080` (the port the CI test environment uses, `environments.test.url`); management port for metrics `9464` when enabled (section 5), never exposed through the gateway.
 - **Resources per instance** (for the combined deployment):
-  - **memory:** 1 GB container limit; the JVM is sized with `-XX:MaxRAMPercentage=60`; idle RSS at most 256 MB. One evaluation may hold up to 256 MiB of pinned artifacts (off-core's limit), so the OVA bounds the artifact bytes in flight across concurrent evaluations; a call beyond that budget waits briefly and then gets `503` with `Retry-After` (numbers in the evaluation feature's spec);
+  - **memory:** 1 GB container limit; the JVM is sized with `-XX:MaxRAMPercentage=60`; idle RSS at most 256 MB. One evaluation may hold up to 256 MiB of pinned artifacts (off-core's limit), so the OVA bounds the bytes in flight across concurrent evaluations (`OVA_EVALUATION_MEMORY_BYTES`, default 272 MiB: one evaluation of the largest size, including fetch buffers); a call beyond that budget waits up to 10 s and then gets `503 EVALUATION_CAPACITY` with `Retry-After` (PROJ-7);
   - **CPU:** 1 vCPU;
-  - **volumes:** none. Definition documents ship in the image; caches (gateway JWKS, OFC bytes by digest) are bounded and in memory;
+  - **volumes:** no writable volume. One read-only mount: the folder of supported definition documents (`OVA_DEFINITIONS_DIR`, section 6), the same on every instance; the image ships no definitions. Caches (gateway JWKS, OFC bytes by digest) are bounded and in memory;
   - **several instances side by side:** yes. Instances share nothing but the database; policy versions are write-once with a unique constraint.
 - **Commands:** `ova migrate` (Flyway migrations, run before a new version serves; never at `serve` start), `ova serve` (default command) and the operator command `ova pseudonymise` (section 10), all from the same image.
 
@@ -103,6 +103,11 @@ No Infisical project here: the combined deployment provides the values. The OVA 
   - `OVA_FETCH_CACHE_BYTES`: most bytes of the in-memory artifact cache, a whole number greater than zero (default `67108864`, 64 MiB); only artifacts of at most 4 MiB from the OFC, mirrors and `id` locations are cached, shared across organisations;
   - fixed limits: 16 MiB per artifact, 256 MiB for all artifacts of one evaluation (off-core's limits);
   - `OVA_FETCH_ALLOWED_HOSTS` (comma-separated host names that may be fetched over `http` or at non-public addresses; it does not limit public `https` hosts), `OVA_FETCH_CA_FILE` (extra CA certificates in PEM for every `https` fetch);
+- definitions and evaluation (PROJ-7; a bad value stops `ova serve` with exit code `2` and names the setting):
+  - `OVA_DEFINITIONS_DIR`: folder of supported definition documents (every `*.json` directly in it, not starting with `.`), read once at start; unset for none. The combined deployment mounts the same folder on every instance and keeps it in step with the OFE's check plug-ins (the definitions they implement, plus any accepted from other assessors); a change takes a restart. A definition missing here makes the requirements that use it `UNKNOWN` with `UNSUPPORTED_DEFINITION`, never a wrong FIT. `GET /v1/definitions/supported` lists the set;
+  - `OVA_EVALUATOR_ID`: absolute URI written as `evaluator.id` into every decision (default `https://open-fitness-framework.org/ova`); a combined deployment sets its own, so a decision names the deployment whose definitions decided;
+  - `OVA_EVALUATION_MAX_BODY_BYTES`: largest body of `POST /v1/evaluations`, a whole number (default `67108864`, 64 MiB);
+  - `OVA_EVALUATION_MEMORY_BYTES`: bytes all running evaluations of one instance may hold, a whole number of at least `285212672` and not below the body limit (default `285212672`, 272 MiB);
 - other: `OVA_PUBLIC_BASE_URL`, `OVA_LOG_LEVEL`, `OVA_METRICS_ENABLED`, `OVA_METRICS_PORT`.
 
 The features that build them fix defaults, formats and limits, and update this list.
