@@ -87,6 +87,29 @@ class DatabaseMigratorIntegrationTest {
   }
 
   @Test
+  void newestMigrationCountsAsAppliedOnlyAfterMigrate() throws SQLException {
+    // PROJ-3 AC-6, EC-4
+    DatabaseSettings settings = database("health");
+    try (Connection c = postgres.getDatabase("postgres", "health").getConnection()) {
+      assertThat(SchemaVersion.newestApplied(c, 2)).as("nothing migrated").isFalse();
+    }
+    new DatabaseMigrator().migrate(settings);
+    try (Connection c = postgres.getDatabase("postgres", "health").getConnection()) {
+      assertThat(SchemaVersion.newestApplied(c, 2)).as("newest applied").isTrue();
+    }
+  }
+
+  @Test
+  void anOlderSchemaDoesNotCountAsTheNewest() throws SQLException {
+    // PROJ-3 EC-4: only version 1 applied
+    DatabaseSettings settings = database("older");
+    new DatabaseMigrator(List.of("classpath:db/test-migration")).migrate(settings);
+    try (Connection c = postgres.getDatabase("postgres", "older").getConnection()) {
+      assertThat(SchemaVersion.newestApplied(c, 2)).isFalse();
+    }
+  }
+
+  @Test
   void failsWhenTheDatabaseIsUnreachable() throws IOException {
     int closedPort;
     try (ServerSocket socket = new ServerSocket(0)) {

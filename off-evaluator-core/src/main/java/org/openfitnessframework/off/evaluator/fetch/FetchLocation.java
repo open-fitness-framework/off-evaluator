@@ -59,6 +59,16 @@ public final class FetchLocation {
   }
 
   /**
+   * The readiness address of an OFC under this base: {@code <base>readyz}, keeping a path prefix.
+   *
+   * @return the location
+   */
+  public FetchLocation readyz() {
+    String address = text + "readyz";
+    return new FetchLocation(URI.create(address), address);
+  }
+
+  /**
    * The address of an artifact under this base: {@code <base>artifacts/sha256/<hex>}.
    *
    * @param hex the SHA-256 of the artifact, lower-case hex

@@ -1,7 +1,6 @@
 package org.openfitnessframework.off.evaluator.server.http;
 
 import io.javalin.Javalin;
-import io.javalin.http.Context;
 import io.javalin.http.HttpStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -9,7 +8,8 @@ import org.slf4j.LoggerFactory;
 /**
  * The OVA's HTTP API. Public endpoints: {@code /livez} (the process runs), {@code /readyz}
  * (critical dependencies answer) and {@code /openapi.json}; bodies of the probes carry no details.
- * The signed-in API under {@code /v1/} comes from {@link SignedInApi}.
+ * {@code /health} needs the health token ({@link HealthApi}). The signed-in API under {@code /v1/}
+ * comes from {@link SignedInApi}.
  */
 public final class OvaServer {
 
@@ -49,6 +49,20 @@ public final class OvaServer {
    */
   public static Javalin create(
       int port, ReadinessCheck readiness, byte[] openApiJson, SignedInApi api) {
+    return create(
+        port, HealthApi.readinessOnly(readiness, ProblemCatalogue.load()), openApiJson, api);
+  }
+
+  /**
+   * Creates the server without starting it.
+   *
+   * @param port TCP port, {@code 0} for any free port
+   * @param health {@code /livez}, {@code /readyz} and {@code /health}
+   * @param openApiJson the OpenAPI document as JSON
+   * @param api the signed-in API
+   * @return the configured server
+   */
+  public static Javalin create(int port, HealthApi health, byte[] openApiJson, SignedInApi api) {
     byte[] document = openApiJson.clone();
     return Javalin.create(config -> {
       config.startup.showJavalinBanner = false;
@@ -56,8 +70,7 @@ public final class OvaServer {
       config.concurrency.useVirtualThreads = true;
       config.jetty.port = port;
       config.jetty.modifyHttpConfiguration(http -> http.setRequestHeaderSize(REQUEST_HEADER_BYTES));
-      config.routes.get("/livez", ctx -> probe(ctx, true));
-      config.routes.get("/readyz", ctx -> probe(ctx, readiness.isReady()));
+      health.register(config.routes);
       config.routes.get(
           "/openapi.json", ctx -> ctx.status(HttpStatus.OK).contentType(JSON).result(document));
       api.register(config.routes);
@@ -69,12 +82,5 @@ public final class OvaServer {
             api.internalError(ctx);
           });
     });
-  }
-
-  private static void probe(Context ctx, boolean up) {
-    ctx.header("Cache-Control", "no-store")
-        .status(up ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE)
-        .contentType(JSON)
-        .result(up ? UP : DOWN);
   }
 }
