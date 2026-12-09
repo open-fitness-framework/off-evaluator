@@ -64,7 +64,7 @@
 ### Limits
 - [ ] AC-21: Given a network fetch, then it must connect within 5 seconds and finish within `OVA_FETCH_TIMEOUT` (default 30 seconds); otherwise the answer is `unavailable (timeout)` and the next source is asked.
 - [ ] AC-22: Given one evaluation, then at most 16 fetches run at the same time; given several evaluations on one instance, then at most `OVA_FETCH_PARALLELISM` (default 64) fetches run at the same time in all.
-- [ ] AC-23: Given the bytes fetched for one evaluation exceed 256 MiB in all, then the resolution ends with `RESOURCE_LIMIT`, and no partial set of artifacts is handed on.
+- [ ] AC-23: Given the artifacts resolved for one evaluation, from every source (supplied files, policy store, cache and network), exceed 256 MiB in all (off-core's total), then the resolution ends with `RESOURCE_LIMIT`, and no partial set of artifacts is handed on.
 - [ ] AC-24: Given the resolution of one evaluation takes longer than `OVA_RESOLVE_DEADLINE` (default 2 minutes), then its open fetches are cancelled, the resolution ends with `RESOURCE_LIMIT`, and no partial set of artifacts is handed on.
 - [ ] AC-25: Given 1,000 reports of 10 KiB each, served by the stub OFC with 50 ms delay per answer, then their resolution finishes in under 10 seconds.
 
