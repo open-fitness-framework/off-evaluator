@@ -93,7 +93,17 @@ class OvaServerTest {
       JsonNode document = JsonMapper.builder().build().readTree(response.body());
       assertThat(document.path("openapi").asString()).startsWith("3.1.");
       assertThat(document.path("paths").propertyNames())
-          .containsExactlyInAnyOrder("/livez", "/readyz", "/openapi.json");
+          .containsExactlyInAnyOrder(
+              "/livez",
+              "/readyz",
+              "/openapi.json",
+              "/v1/caller",
+              "/v1/policies",
+              "/v1/policies/versions",
+              "/v1/policies/sha256/{hex}",
+              "/v1/policies/sha256/{hex}/content",
+              "/v1/policies/sha256/{hex}/retire",
+              "/v1/policies/sha256/{hex}/diff");
     } finally {
       app.stop();
     }
