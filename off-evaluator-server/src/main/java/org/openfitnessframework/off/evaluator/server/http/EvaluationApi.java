@@ -6,6 +6,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import org.openfitnessframework.off.core.Validation;
 import org.openfitnessframework.off.core.model.DecisionError;
@@ -33,6 +38,9 @@ public final class EvaluationApi {
 
   /** Seconds in {@code Retry-After} when the byte budget has no room (AC-40). */
   static final String RETRY_AFTER_CAPACITY = "5";
+
+  /** How often the caller's connection is checked while an evaluation runs (EC-6). */
+  static final long WATCH_MILLIS = 100;
 
   private static final Logger LOG = LoggerFactory.getLogger(EvaluationApi.class);
 
@@ -101,10 +109,23 @@ public final class EvaluationApi {
         responses.problem(ctx, ProblemCode.INVALID_BODY);
         return;
       }
-      EvaluationResult result =
-          service.evaluate(
-              new EvaluationInput(parts.request(), parts.files(), caller.organisation(), decidedAt),
-              lease);
+      EvaluationInput input =
+          new EvaluationInput(parts.request(), parts.files(), caller.organisation(), decidedAt);
+      CallerConnection connection = CallerConnection.of(ctx.req());
+      Optional<EvaluationResult> watched =
+          watched(() -> service.evaluate(input, lease), connection);
+      if (watched.isEmpty()) {
+        // EC-6: the fetches are cancelled; the bytes go back when the lease closes below
+        LOG.info(
+            "evaluation cancelled reason=caller-closed durationMs={}",
+            (System.nanoTime() - start) / 1_000_000);
+        return;
+      }
+      if (connection.sentMore()) {
+        // bytes after the body were consumed by the watch; the caller must not reuse the connection
+        ctx.header("Connection", "close");
+      }
+      EvaluationResult result = watched.get();
       switch (result) {
         case EvaluationResult.EvaluatedAtInFuture future ->
             responses.problem(ctx, ProblemCode.EVALUATED_AT_IN_FUTURE);
@@ -119,6 +140,45 @@ public final class EvaluationApi {
     } catch (EvaluationCapacityException e) {
       ctx.header("Retry-After", RETRY_AFTER_CAPACITY);
       responses.problem(ctx, ProblemCode.EVALUATION_CAPACITY);
+    }
+  }
+
+  /**
+   * Runs the evaluation on a thread of its own and watches the caller's connection meanwhile
+   * (EC-6). If the caller closes it, the evaluation is interrupted, which cancels its fetches and
+   * waits in the byte budget, and the method returns once the evaluation's thread has ended.
+   *
+   * @return the result, empty if the caller has gone
+   */
+  static Optional<EvaluationResult> watched(
+      Callable<EvaluationResult> evaluation, CallerConnection connection)
+      throws InterruptedException {
+    FutureTask<EvaluationResult> task = new FutureTask<>(evaluation);
+    Thread thread = Thread.ofVirtual().name("ova-evaluation").start(task);
+    try {
+      while (true) {
+        try {
+          return Optional.of(task.get(WATCH_MILLIS, TimeUnit.MILLISECONDS));
+        } catch (TimeoutException e) {
+          if (connection.closed()) {
+            thread.interrupt();
+            thread.join();
+            return Optional.empty();
+          }
+        } catch (ExecutionException e) {
+          Throwable cause = e.getCause();
+          if (cause instanceof RuntimeException runtime) {
+            throw runtime;
+          }
+          if (cause instanceof Error error) {
+            throw error;
+          }
+          throw new IllegalStateException("the evaluation failed", cause);
+        }
+      }
+    } catch (InterruptedException e) {
+      thread.interrupt();
+      throw e;
     }
   }
 

@@ -4,11 +4,11 @@
 **Tested on:** 2026-12-09 · **Commit:** `d34f382` (plus this report)
 
 ## Result
-**Production-ready:** Yes, with B-1 open (an edge case, bounded by the resolve deadline)
-- Acceptance criteria: 47 of 47 passed; edge cases 9 of 10 (EC-6 in part, B-1) (AC-42 measured locally against the runnable JAR with a 600 MB heap; the same test runs against the image in CI)
-- Bugs: Critical 0 · High 0 · Medium 1 (B-1, EC-6) · Low 0
+**Production-ready:** Yes (B-1 fixed after the acceptance, see below)
+- Acceptance criteria: 47 of 47 passed; edge cases 10 of 10 (AC-42 measured locally against the runnable JAR with a 600 MB heap; the same test runs against the image in CI)
+- Bugs: Critical 0 · High 0 · Medium 0 (B-1 fixed) · Low 0
 
-How it was tested: `./mvnw -B spotless:check verify` (159 server tests plus the core tests, enforcer, Error Prone + NullAway, coverage), the E2E suite `EvaluationE2eTest` against a locally started OVA (`java -Xmx600m -XX:+ExitOnOutOfMemoryError -jar …-all.jar serve`, the heap the image gets in its 1 GB container with `-XX:MaxRAMPercentage=60`), a local PostgreSQL 19, the test gateway and stub OFC of the E2E module and the mounted `deploy/test-definitions/`, plus manual calls with `curl`.
+How it was tested: `./mvnw -B spotless:check verify` (163 server tests plus the core tests, enforcer, Error Prone + NullAway, coverage), the E2E suite `EvaluationE2eTest` against a locally started OVA (`java -Xmx600m -XX:+ExitOnOutOfMemoryError -jar …-all.jar serve`, the heap the image gets in its 1 GB container with `-XX:MaxRAMPercentage=60`), a local PostgreSQL 19, the test gateway and stub OFC of the E2E module and the mounted `deploy/test-definitions/`, plus manual calls with `curl`.
 
 ## Acceptance Criteria
 - ✅ AC-1 to AC-4: definitions read once from `OVA_DEFINITIONS_DIR` (`*.json` directly in it, not starting with `.`); bad files, duplicates, large or unreadable files and a missing folder stop `ova serve` with exit code 2 and name the setting; unset means none (`DefinitionFolderTest`, `ServeEvaluationTest`).
@@ -38,14 +38,14 @@ How it was tested: `./mvnw -B spotless:check verify` (159 server tests plus the 
 - ✅ EC-3: a report pinned twice → `duplicate` with `duplicateOf`.
 - ✅ EC-4: same payload `id` from two issuers → status per trace entries (`EvaluationRecordsTest`).
 - ✅ EC-5: files supplied twice → used once or both listed as unused.
-- ❌ EC-6: a connection closed while the body is read ends the call at once and releases the bytes. A connection closed after the body was read is not noticed until the answer is written: the fetches run on and the bytes stay held until the evaluation ends (see B-1). Nothing is logged as an error.
+- ✅ EC-6: a connection closed while the body is read ends the call at once and releases the bytes. A connection closed later is noticed within 100 ms: the evaluation is interrupted, its fetches are cancelled (the OFC sees the download aborted), its bytes go back, and one info line `evaluation cancelled reason=caller-closed` is logged, nothing at warn or error (`EvaluationDisconnectTest`, against the real server with a slow OFC; the same test without the watch times out).
 - ✅ EC-7: `decidedAt` given twice → `400 INVALID_DECIDED_AT`.
 - ✅ EC-8: a definition missing from the folder → `UNSUPPORTED_DEFINITION` and `unsupported` in the record.
 - ✅ EC-9: documented in `docs/operations.md` (one folder for all instances); not checked by the OVA, as the spec says.
 - ✅ EC-10: chunked bodies are counted against the limit and budget as they arrive.
 
 ## Bugs
-- **B-1 (Medium):** EC-6 is met only in part: once the body is read, the OVA does not notice that the caller closed the connection, so the evaluation's fetches are not cancelled early. · Steps: 1. post an evaluation whose reports the OFC serves slowly; 2. close the connection after the body is sent. · Expected: the fetches are cancelled and the bytes released at once. · Actual: the evaluation runs to its end (at most `OVA_RESOLVE_DEADLINE`, default 2 min, and the total of 64 MiB), then releases its bytes; writing the answer fails quietly. · Cause: Jetty 12 (under Javalin 7) reports no client close while the handler is not reading (checked with a small Jetty program: the failure listener is not called). Detecting it would need the server's selector or a non-blocking handler; left for a follow-up.
+- **B-1 (Medium, fixed after the acceptance, finding F-1):** once the body was read, the OVA did not notice that the caller closed the connection, so the fetches ran on and the bytes stayed held until the evaluation ended; the next caller could get `503 EVALUATION_CAPACITY`. · Cause: Jetty 12 reports no client close while the handler is not reading. · Fix: the evaluation runs on its own thread and the handler checks the connection every 100 ms with a non-blocking read; a closed connection interrupts the evaluation (fetches cancelled, budget wait ended) and its bytes go back when its thread ends. A pipelined request after the body ends the check and the answer then closes the connection. · Test: `EvaluationDisconnectTest` (cancel and release within seconds while the OFC still sends; a watched evaluation keeps a keep-alive connection usable).
 
 ## Security
 - No findings. The definitions listing is the only public endpoint and serves no documents; evaluations need the gateway token and role. Policies only come from the caller's organisation in the store. Log lines of the local runs hold no token, organisation, ids, URLs with queries or content. Keys and signed reports in tests are generated at test time.
