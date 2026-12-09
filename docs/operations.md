@@ -29,7 +29,7 @@ Server provisioning: none in this project (no hosts of its own; `provisioning` i
   - **CPU:** 1 vCPU;
   - **volumes:** none. Definition documents ship in the image; caches (gateway JWKS, OFC bytes by digest) are bounded and in memory;
   - **several instances side by side:** yes. Instances share nothing but the database; policy versions are write-once with a unique constraint.
-- **Commands:** `ova migrate` (Flyway migrations, run before a new version serves; never at `serve` start) and `ova serve` (default command), both from the same image.
+- **Commands:** `ova migrate` (Flyway migrations, run before a new version serves; never at `serve` start), `ova serve` (default command) and the operator command `ova pseudonymise` (section 10), all from the same image.
 
 ## 3. State, backup and restore
 
@@ -129,7 +129,11 @@ The features that build them fix defaults, formats and limits, and update this l
 ## 10. Runbooks
 
 - **Delivery:** none yet. The release feature (PROJ-10) sets up the Java release component of factory-pipelines: a tag `vX.Y.Z` builds and tests the image and the runnable JAR, waits for approval on the GitHub environment `release`, then publishes the image to GHCR and the JAR with `SHA256SUMS` to the GitHub Release. Before the first real tag, a rehearsal on `v0.1.0-rc.1`. Tags are never moved or deleted (fix forward).
-- **Erasure of a `sub`:** operator command (PROJ-4), documented here when it exists.
+- **Erasure of a `sub`** (GDPR request, PROJ-4): `ova pseudonymise --sub <sub>` replaces the `sub` in every change record of every organisation by one new pseudonym `erased:<uuid>`. Policy bytes, digests and retired state do not change; the OVA keeps no mapping from the pseudonym to the `sub`.
+  1. Get the exact `sub` from the gateway's identity provider (compared exactly, case-sensitive). Never paste it into tickets or chat logs; pass it only to the command.
+  2. Run the command once, from the image or the runnable JAR, with the same settings as `ova migrate` (`OVA_DATABASE_URL`, `OVA_DATABASE_USER`, `OVA_DATABASE_PASSWORD_FILE`), e.g. `docker run --rm -e OVA_DATABASE_URL=… -e OVA_DATABASE_USER=… -e OVA_DATABASE_PASSWORD_FILE=/run/secrets/ova-db-password -v …:/run/secrets/ova-db-password:ro ghcr.io/open-fitness-framework/off-evaluator:X.Y.Z pseudonymise --sub <sub>` or `java -jar off-evaluator-server-X.Y.Z-all.jar pseudonymise --sub <sub>`. `--json` prints `{"pseudonym": …, "recordsChanged": …, "organisations": …}`.
+  3. Read the result: exit `0` with the pseudonym and the numbers of change records and organisations, or "nothing changed" if no record carries the `sub` (also on a second run); exit `2`: the `sub` is empty, longer than 255 characters or starts with `erased:`, or a setting is missing, and the database was not contacted; exit `1`: the database is unreachable or the statement failed, nothing changed, run it again. Neither output nor log line contains the `sub`.
+  4. Answer the request with the date and the counts (not the pseudonym). Copies of the `sub` in backups disappear when the backups expire (section 3). If the person acts again later, new change records carry their `sub` again; the earlier records keep the pseudonym.
 - **Deploy, rollback, restore, incident:** runbooks of the combined deployment.
 
 ## 11. One-time steps (human)
