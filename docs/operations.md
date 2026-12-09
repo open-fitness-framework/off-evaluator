@@ -86,8 +86,8 @@ No Infisical project here: the combined deployment provides the values. The OVA 
 
 **Settings** (not secret, environment variables):
 - database: `OVA_DATABASE_URL` (JDBC URL without credentials, e.g. `jdbc:postgresql://db:5432/ova`), `OVA_DATABASE_USER`;
-- gateway: `OVA_GATEWAY_ISSUER`, `OVA_GATEWAY_AUDIENCE`, `OVA_GATEWAY_JWKS_URL` (all three or none; setting only some stops the start), `OVA_GATEWAY_ROLE_CLAIM` (default `roles`), `OVA_GATEWAY_ORG_CLAIM` (default `org`), `OVA_GATEWAY_JWKS_MAX_AGE`; the role values default to `ova:evaluate` and `ova:policy-admin`;
-- OFC and fetching: `OVA_OFC_BASE_URL`, `OVA_OFC_CA_FILE`, `OVA_FETCH_ALLOWED_HOSTS`;
+- gateway: `OVA_GATEWAY_ISSUER`, `OVA_GATEWAY_AUDIENCE`, `OVA_GATEWAY_JWKS_URL` (all three or none; setting only some stops the start), `OVA_GATEWAY_ROLE_CLAIM` (default `roles`), `OVA_GATEWAY_ORG_CLAIM` (default `org`), `OVA_GATEWAY_EVALUATE_ROLE` (default `ova:evaluate`), `OVA_GATEWAY_POLICY_ADMIN_ROLE` (default `ova:policy-admin`), `OVA_GATEWAY_JWKS_MAX_AGE` (default 1 hour) (PROJ-5);
+- OFC and fetching: `OVA_OFC_BASE_URL`, `OVA_FETCH_ALLOWED_HOSTS` (hosts that may be fetched over `http` or at non-public addresses; it does not limit public `https` hosts), `OVA_FETCH_CA_FILE` (extra CA certificates in PEM for every `https` fetch);
 - other: `OVA_PUBLIC_BASE_URL`, `OVA_LOG_LEVEL`, `OVA_METRICS_ENABLED`, `OVA_METRICS_PORT`.
 
 The features that build them fix defaults, formats and limits, and update this list.
@@ -109,10 +109,10 @@ The features that build them fix defaults, formats and limits, and update this l
 | Erasure (GDPR) | operator command that pseudonymises a person's `sub` in the change records; policy bytes and digests stay unchanged. Copies in backups disappear when the backups expire (section 3) |
 | Isolation of organisations | policies are kept apart by the `org` claim; an organisation sees and pins only its own policies |
 | Customer requirements | none known for v1. Platforms that evaluate for their own customers use one organisation per customer through the gateway |
-| Untrusted input (Section 13) | every fetch through one fetcher: HTTPS only, host allowlist, no redirects except the OFC's same-origin `308`, size and time limits, extra CA file; off-core's limits on top |
+| Untrusted input (Section 13) | every fetch through one fetcher: HTTPS only, except `http` for hosts on the allowlist (inside the deployment), no redirects except the OFC's same-origin `308`, size and time limits, extra CA file; off-core's limits on top |
 | Resources | 1 GB memory limit and 1 vCPU per instance, idle RSS at most 256 MB, artifact bytes in flight bounded so the limit holds (section 2); the combined deployment sets the limits |
 | Logs and personal data | no tokens, request bodies, report or policy content, key material, URL query strings or claim values other than `sub` in logs; no organisation or `sub` as a metric label (section 5) |
-| Route to the OFC | open in the PRD and decided with the combined deployment (directly inside the deployment or through the gateway). The OVA supports both: `OVA_OFC_BASE_URL`, `OVA_OFC_CA_FILE` and `OVA_FETCH_ALLOWED_HOSTS` (section 6) |
+| Route to the OFC | open in the PRD and decided with the combined deployment (directly inside the deployment or through the gateway). The OVA supports both: `OVA_OFC_BASE_URL`, `OVA_FETCH_CA_FILE` and `OVA_FETCH_ALLOWED_HOSTS` (section 6) |
 | Delivery | image `ghcr.io/open-fitness-framework/off-evaluator` for `linux/amd64` and `linux/arm64`, tagged `X.Y.Z` and `X.Y`, never `latest`; runnable JAR with `SHA256SUMS` on the GitHub Release; one approval on the GitHub environment `release`; fix forward, tags never moved (PROJ-10, section 10). Nothing on Maven Central |
 | CI | factory-pipelines v0.4.0 `delivery.yml`, Java 21 and 25; a docs-only pull request finishes within a minute and still satisfies the required checks (PROJ-2, section 11) |
 

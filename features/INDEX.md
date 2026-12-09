@@ -10,8 +10,8 @@ Next free ID: PROJ-15
 | PROJ-2 | CI and test environment (Java 21/25 through factory-pipelines v0.4.0, image, PostgreSQL in compose, minimal `serve` and `migrate`) | Platform | Done | [PROJ-2-ci-test](PROJ-2-ci-test/) |
 | PROJ-3 | Health check (`db`, `gateway-jwks`, `ofc`) | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
 | PROJ-4 | Trust policy store: PostgreSQL schema, write-once versions per organisation, change records outside the policy, validation with off-core, permanent retiring of a version, diff between versions, operator command to pseudonymise a `sub` | Product | Done | [PROJ-4-policy-store](PROJ-4-policy-store/) |
-| PROJ-5 | Gateway authentication and policy administration API: gateway JWT and JWKS, `org` and the roles `ova:evaluate` and `ova:policy-admin`, list, read, diff, publish and retire policy versions under `/v1/` | Product | Roadmap | |
-| PROJ-6 | Resolvers and retrieval controls: supplied files, policy store, OFC by digest (`/artifacts/sha256/…`, `/v1/artifacts/resolve`), configured HTTPS locations, one fetcher with the Section 13 controls, `410` noted, bounded cache by digest | Product | Roadmap | |
+| PROJ-5 | Gateway authentication and policy administration API: gateway JWT and JWKS, `org` and the roles `ova:evaluate` and `ova:policy-admin`, `GET /v1/caller`, list, read, diff, publish and retire policy versions under `/v1/`, the one Section 13 fetcher (first used for the gateway JWKS) | Product | Planned | [PROJ-5-gateway-policy-api](PROJ-5-gateway-policy-api/) |
+| PROJ-6 | Resolvers and retrieval controls: supplied files, policy store, OFC by digest (`/artifacts/sha256/…`, `/v1/artifacts/resolve`), configured HTTPS locations, through the Section 13 fetcher of PROJ-5 (adds the OFC's same-origin `308`), `410` noted, bounded cache by digest | Product | Roadmap | |
 | PROJ-7 | Evaluation of supplied requests: supported definitions (built-in example plug-in, generic-only definitions shipped at exact digests), public `GET /v1/definitions/supported`, `POST /v1/evaluations` with decision, pinned request and evaluation record, decision `id` and `decidedAt`, in-flight byte budget | Product | Roadmap | |
 | PROJ-8 | Policy drafts from JWKS URLs and the OFC issuer directory: EC P-256 keys only, `allowedDefinitions` chosen by an administrator, diff before publishing | Product | Roadmap | |
 | PROJ-9 | CLI and conformance adapter: `ova evaluate` from files without a database, `ova policy` (import, validate, diff, publish), adapter for off-conformance protocol v1 class `core-evaluator` | Product | Roadmap | |
@@ -29,7 +29,7 @@ P2: PROJ-11 (after PROJ-7, PROJ-9 and the off-core release with off-core PROJ-18
 Product features start as soon as PROJ-2 is done and off-core 0.2.0 is on Maven Central.
 ```
 
-Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6 · PROJ-9 ← 7, 8 · PROJ-10 ← 3, 9 · PROJ-11 ← 6, 7, 9, off-core PROJ-18 released · PROJ-12 ← 8, 11 · PROJ-13 ← 5, 7 · PROJ-14 ← 7, 11
+Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4, 5 · PROJ-7 ← 4, 5, 6 · PROJ-8 ← 5, 6 · PROJ-9 ← 7, 8 · PROJ-10 ← 3, 9 · PROJ-11 ← 6, 7, 9, off-core PROJ-18 released · PROJ-12 ← 8, 11 · PROJ-13 ← 5, 7 · PROJ-14 ← 7, 11
 
 PROJ-10 (release) is specified as soon as PROJ-9 is, so that the release path is tested long before the first real tag.
 
