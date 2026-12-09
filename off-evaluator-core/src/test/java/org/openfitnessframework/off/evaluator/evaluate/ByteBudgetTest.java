@@ -124,8 +124,12 @@ class ByteBudgetTest {
     holder.give(20);
     Thread.sleep(100);
     assertThat(order).isEmpty();
-    holder.close();
+    // room for older only: younger must still wait behind it
+    holder.give(40);
     a.get(5, TimeUnit.SECONDS);
+    Thread.sleep(100);
+    assertThat(order).containsExactly("older");
+    holder.close();
     b.get(5, TimeUnit.SECONDS);
     assertThat(order).containsExactly("older", "younger");
     older.close();
