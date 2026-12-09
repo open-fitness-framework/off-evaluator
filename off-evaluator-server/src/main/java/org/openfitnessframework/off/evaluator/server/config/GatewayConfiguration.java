@@ -3,7 +3,6 @@ package org.openfitnessframework.off.evaluator.server.config;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -105,23 +104,8 @@ public final class GatewayConfiguration {
   }
 
   static Duration maxAge(@Nullable String value) {
-    if (value == null) {
-      return GatewaySettings.DEFAULT_JWKS_MAX_AGE;
-    }
-    Duration duration;
-    try {
-      duration =
-          value.chars().allMatch(c -> c >= '0' && c <= '9') && value.length() <= 12
-              ? Duration.ofSeconds(Long.parseLong(value))
-              : Duration.parse(value);
-    } catch (DateTimeParseException | ArithmeticException e) {
-      throw new ConfigurationException(
-          JWKS_MAX_AGE + " must be an ISO 8601 duration such as PT1H, or whole seconds");
-    }
-    if (duration.isNegative() || duration.isZero()) {
-      throw new ConfigurationException(JWKS_MAX_AGE + " must be longer than zero");
-    }
-    return duration;
+    return ResolveConfiguration.Durations.positive(
+        JWKS_MAX_AGE, value, GatewaySettings.DEFAULT_JWKS_MAX_AGE);
   }
 
   private static String orDefault(Map<String, String> environment, String name, String fallback) {

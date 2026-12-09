@@ -12,11 +12,16 @@ import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
 import org.openfitnessframework.off.evaluator.fetch.FetchRules;
 import org.openfitnessframework.off.evaluator.fetch.Fetcher;
+import org.openfitnessframework.off.evaluator.fetch.HostResolver;
 import org.openfitnessframework.off.evaluator.policy.PolicyStore;
+import org.openfitnessframework.off.evaluator.resolve.Resolver;
+import org.openfitnessframework.off.evaluator.resolve.ResolverSettings;
+import org.openfitnessframework.off.evaluator.resolve.StoreTrustPolicies;
 import org.openfitnessframework.off.evaluator.server.config.ConfigurationException;
 import org.openfitnessframework.off.evaluator.server.config.DatabaseConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.FetchConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.GatewayConfiguration;
+import org.openfitnessframework.off.evaluator.server.config.ResolveConfiguration;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewayKeys;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewaySettings;
 import org.openfitnessframework.off.evaluator.server.gateway.TokenVerifier;
@@ -37,7 +42,8 @@ import picocli.CommandLine.Option;
       "Run the HTTP API until the process is stopped. Does not migrate the database.",
       "Reads OVA_DATABASE_URL, OVA_DATABASE_USER and OVA_DATABASE_PASSWORD_FILE;"
           + " for sign-in OVA_GATEWAY_ISSUER, OVA_GATEWAY_AUDIENCE and OVA_GATEWAY_JWKS_URL"
-          + " (all or none) and the other OVA_GATEWAY_* and OVA_FETCH_* settings.",
+          + " (all or none), the other OVA_GATEWAY_* and OVA_FETCH_* settings,"
+          + " OVA_OFC_BASE_URL and OVA_RESOLVE_DEADLINE.",
       "Example: ova serve --port 8080"
     },
     exitCodeListHeading = "%nExit codes:%n",
@@ -54,6 +60,7 @@ final class ServeCommand implements Callable<Integer> {
   private volatile @Nullable Javalin server;
   private volatile @Nullable DatabaseReadiness readiness;
   private volatile @Nullable GatewayKeys gatewayKeys;
+  private volatile @Nullable Resolver resolver;
 
   @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
 
@@ -78,16 +85,27 @@ final class ServeCommand implements Callable<Integer> {
     DatabaseSettings database;
     FetchRules fetchRules;
     Optional<GatewaySettings> gateway;
+    ResolverSettings resolverSettings;
     try {
       database = DatabaseConfiguration.fromEnvironment(environment);
       fetchRules = FetchConfiguration.fromEnvironment(environment);
       gateway = GatewayConfiguration.fromEnvironment(environment, fetchRules);
+      resolverSettings = ResolveConfiguration.fromEnvironment(environment, fetchRules);
     } catch (ConfigurationException e) {
       commandLine.getErr().println("ova serve: " + e.getMessage());
       return Ova.INVALID;
     }
     DatabaseReadiness pool = new DatabaseReadiness(database);
     PolicyStore store = new PolicyStore(pool.dataSource(), clock, UUID::randomUUID);
+    // used by the evaluation endpoint (PROJ-7); built here so that its settings are checked at
+    // start
+    resolver =
+        new Resolver(
+            resolverSettings,
+            fetchRules,
+            HostResolver.SYSTEM,
+            new StoreTrustPolicies(store),
+            clock);
     GatewayKeys keys = null;
     TokenVerifier verifier = null;
     if (gateway.isPresent()) {
@@ -135,6 +153,11 @@ final class ServeCommand implements Callable<Integer> {
   int boundPort() {
     Javalin app = server;
     return app == null ? -1 : app.port();
+  }
+
+  /** The resolver, once started; for tests and the evaluation endpoint. */
+  @Nullable Resolver resolver() {
+    return resolver;
   }
 
   /** Stops the server, the JWKS refresh and the pool; lets {@link #call()} return. */
