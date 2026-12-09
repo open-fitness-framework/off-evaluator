@@ -3,6 +3,7 @@ package org.openfitnessframework.off.evaluator.fetch;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -110,7 +111,22 @@ public final class Fetcher {
    * @return the body of a {@code 2xx} answer, or why the fetch failed
    */
   public FetchResult get(FetchLocation location, String accept) {
-    return get(location.uri(), accept);
+    return get(location.uri(), accept, Allowance.NONE);
+  }
+
+  /**
+   * Fetches a checked location with {@code GET}, taking the bytes of a {@code 2xx} body from an
+   * allowance as they arrive (PROJ-7, AC-39). A fetched body stays taken (exactly its length); for
+   * a failure everything taken is given back. An exception of the allowance ends the fetch and is
+   * passed on after giving back.
+   *
+   * @param location the location
+   * @param accept the {@code Accept} header
+   * @param allowance the allowance
+   * @return the body of a {@code 2xx} answer, or why the fetch failed
+   */
+  public FetchResult get(FetchLocation location, String accept, Allowance allowance) {
+    return get(location.uri(), accept, allowance);
   }
 
   /**
@@ -121,6 +137,24 @@ public final class Fetcher {
    * @return the body of a {@code 2xx} answer, or why the fetch failed
    */
   public FetchResult get(URI url, String accept) {
+    return get(url, accept, Allowance.NONE);
+  }
+
+  private FetchResult get(URI url, String accept, Allowance allowance) {
+    Taken taken = new Taken(allowance);
+    try {
+      FetchResult result = fetch(url, accept, taken);
+      if (!(result instanceof FetchResult.Fetched)) {
+        taken.giveAll();
+      }
+      return result;
+    } catch (RuntimeException | Error e) {
+      taken.giveAll();
+      throw e;
+    }
+  }
+
+  private FetchResult fetch(URI url, String accept, Taken taken) {
     if (rules.urlProblem(url).isPresent()) {
       return new FetchResult.Failed(FetchFailure.URL_REFUSED);
     }
@@ -174,7 +208,7 @@ public final class Fetcher {
       return new FetchResult.Failed(FetchFailure.CONNECT_FAILED);
     }
     try (Socket open = https ? tls(socket, host, port, deadline) : socket) {
-      return exchange(open, url, host, port, https, accept, deadline);
+      return exchange(open, url, host, port, https, accept, deadline, taken);
     } catch (TlsFailure e) {
       return new FetchResult.Failed(FetchFailure.TLS_FAILED);
     } catch (SocketTimeoutException | DeadlineException e) {
@@ -250,7 +284,14 @@ public final class Fetcher {
   }
 
   private FetchResult exchange(
-      Socket socket, URI url, String host, int port, boolean https, String accept, long deadline)
+      Socket socket,
+      URI url,
+      String host,
+      int port,
+      boolean https,
+      String accept,
+      long deadline,
+      Taken taken)
       throws IOException {
     String path = url.getRawPath() == null || url.getRawPath().isEmpty() ? "/" : url.getRawPath();
     if (url.getRawQuery() != null) {
@@ -271,7 +312,7 @@ public final class Fetcher {
     out.write(request.getBytes(StandardCharsets.US_ASCII));
     out.flush();
 
-    Reader in = new Reader(socket, deadline);
+    Reader in = new Reader(socket, deadline, taken);
     String statusLine = in.line();
     int status = status(statusLine);
     String contentType = null;
@@ -302,15 +343,17 @@ public final class Fetcher {
     }
     byte[] body;
     if (chunked) {
-      body = in.chunked(maxBytes);
+      body = in.chunked(maxBytes, true);
     } else if (contentLength >= 0) {
       if (contentLength > maxBytes) {
         throw new TooLargeException();
       }
+      taken.reserve(contentLength);
       body = in.exactly((int) contentLength);
     } else {
-      body = in.untilEnd(maxBytes);
+      body = in.untilEnd(maxBytes, true);
     }
+    taken.settle(body.length);
     return new FetchResult.Fetched(status, contentType, body);
   }
 
@@ -321,12 +364,12 @@ public final class Fetcher {
     }
     try {
       if (chunked) {
-        return in.chunked(errorBodyBytes);
+        return in.chunked(errorBodyBytes, false);
       }
       if (contentLength >= 0) {
         return contentLength > errorBodyBytes ? new byte[0] : in.exactly((int) contentLength);
       }
-      return in.untilEnd(errorBodyBytes);
+      return in.untilEnd(errorBodyBytes, false);
     } catch (IOException e) {
       return new byte[0];
     }
@@ -414,12 +457,14 @@ public final class Fetcher {
     private final Socket socket;
     private final InputStream in;
     private final long deadline;
+    private final Taken taken;
     private int headBytes;
 
-    Reader(Socket socket, long deadline) throws IOException {
+    Reader(Socket socket, long deadline, Taken taken) throws IOException {
       this.socket = socket;
       this.in = socket.getInputStream();
       this.deadline = deadline;
+      this.taken = taken;
     }
 
     private int read() throws IOException {
@@ -475,10 +520,17 @@ public final class Fetcher {
       return body;
     }
 
-    byte[] untilEnd(int max) throws IOException {
+    byte[] untilEnd(int max, boolean counted) throws IOException {
       ByteArrayOutputStream body = new ByteArrayOutputStream();
       byte[] buffer = new byte[8192];
-      for (int n = read(buffer, 0, buffer.length); n >= 0; n = read(buffer, 0, buffer.length)) {
+      while (true) {
+        if (counted) {
+          taken.reserve((long) body.size() + buffer.length);
+        }
+        int n = read(buffer, 0, buffer.length);
+        if (n < 0) {
+          break;
+        }
         body.write(buffer, 0, n);
         if (body.size() > max) {
           throw new TooLargeException();
@@ -487,7 +539,7 @@ public final class Fetcher {
       return body.toByteArray();
     }
 
-    byte[] chunked(int max) throws IOException {
+    byte[] chunked(int max, boolean counted) throws IOException {
       ByteArrayOutputStream body = new ByteArrayOutputStream();
       while (true) {
         headBytes = 0;
@@ -510,10 +562,60 @@ public final class Fetcher {
         if (body.size() + (long) size > max) {
           throw new TooLargeException();
         }
+        if (counted) {
+          taken.reserve((long) body.size() + size);
+        }
         body.write(exactly(size));
         if (!line().isEmpty()) {
           throw new MalformedResponseException();
         }
+      }
+    }
+  }
+
+  /**
+   * The bytes one fetch took from its allowance: in steps of {@link #STEP} ahead of the bytes read,
+   * settled to the body's length at the end.
+   */
+  private static final class Taken {
+    private static final long STEP = 64 * 1024;
+    private final Allowance allowance;
+    private long taken;
+
+    Taken(Allowance allowance) {
+      this.allowance = allowance;
+    }
+
+    /** Makes sure at least {@code total} bytes are taken. */
+    void reserve(long total) throws IOException {
+      if (total <= taken) {
+        return;
+      }
+      long amount = Math.max(total - taken, allowance.equals(Allowance.NONE) ? 0 : STEP);
+      try {
+        allowance.take(amount);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new InterruptedIOException("interrupted while waiting for bytes");
+      }
+      taken += amount;
+    }
+
+    /** Keeps exactly the body's bytes taken. */
+    void settle(long length) {
+      if (taken > length) {
+        allowance.give(taken - length);
+        taken = length;
+      } else if (taken < length) {
+        // never happens: every body byte was reserved before it was read
+        throw new IllegalStateException("body bytes were not reserved");
+      }
+    }
+
+    void giveAll() {
+      if (taken > 0) {
+        allowance.give(taken);
+        taken = 0;
       }
     }
   }

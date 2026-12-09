@@ -89,7 +89,43 @@
       "code": "UNSUPPORTED_MEDIA_TYPE",
       "status": 415,
       "title": "Unsupported media type",
-      "detail": "Send the policy with Content-Type: application/json."
+      "detail": "Send the body with a media type this endpoint accepts: application/json, or multipart/form-data for evaluations."
+    },
+    {
+      "code": "INVALID_BODY",
+      "status": 400,
+      "title": "Invalid body",
+      "detail": "Send a multipart/form-data body with exactly one part named request and any number of parts named file, and no other parts."
+    },
+    {
+      "code": "INVALID_DECIDED_AT",
+      "status": 400,
+      "title": "Invalid decidedAt",
+      "detail": "Give decidedAt once, as a timestamp YYYY-MM-DDTHH:MM:SSZ such as 2026-11-28T12:00:00Z, or leave it out."
+    },
+    {
+      "code": "REQUEST_TOO_LARGE",
+      "status": 413,
+      "title": "Request too large",
+      "detail": "The body is larger than this OVA accepts, or has more than 10,001 file parts. Send fewer or smaller files; the OVA reads pinned artifacts from the OFC by digest."
+    },
+    {
+      "code": "EVALUATED_AT_IN_FUTURE",
+      "status": 422,
+      "title": "evaluatedAt is in the future",
+      "detail": "The request's evaluatedAt is more than 60 seconds after this OVA's clock. Set the decidedAt query parameter or correct evaluatedAt."
+    },
+    {
+      "code": "DECIDED_AT_BEFORE_EVALUATED_AT",
+      "status": 422,
+      "title": "decidedAt is before evaluatedAt",
+      "detail": "decidedAt must not be earlier than the request's evaluatedAt. Set a later decidedAt or leave it out."
+    },
+    {
+      "code": "EVALUATION_CAPACITY",
+      "status": 503,
+      "title": "No capacity for the evaluation",
+      "detail": "This OVA is busy with other evaluations and had no room for this one. Try again after the time in Retry-After."
     },
     {
       "code": "STORE_UNAVAILABLE",

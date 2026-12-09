@@ -1,0 +1,42 @@
+package org.openfitnessframework.off.evaluator.evaluate;
+
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.core.model.Digest;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationRecord.PolicyState;
+import org.openfitnessframework.off.evaluator.policy.PolicyStore;
+import org.openfitnessframework.off.evaluator.policy.PolicyVersion;
+
+/** Authorized policies and policy states from the policy store (PROJ-4). */
+public final class StorePolicyAuthority implements PolicyAuthority {
+
+  private final PolicyStore store;
+
+  /**
+   * Creates the authority.
+   *
+   * @param store the policy store
+   */
+  public StorePolicyAuthority(PolicyStore store) {
+    this.store = Objects.requireNonNull(store, "store");
+  }
+
+  @Override
+  public Set<ArtifactRef> authorized(String organisation) {
+    return store.authorizedSet(organisation);
+  }
+
+  @Override
+  public PolicyState state(String organisation, ArtifactRef ref) {
+    if (!ref.digest().algorithm().equals(Digest.SHA_256)) {
+      return PolicyState.NOT_IN_STORE;
+    }
+    Optional<PolicyVersion> version = store.versionByDigest(organisation, ref.digest().value());
+    if (version.isEmpty() || !version.get().policyId().equals(ref.id())) {
+      return PolicyState.NOT_IN_STORE;
+    }
+    return version.get().retirement() == null ? PolicyState.AUTHORIZED : PolicyState.RETIRED;
+  }
+}

@@ -1,0 +1,393 @@
+package org.openfitnessframework.off.evaluator.evaluate;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.canon.Digests;
+import org.openfitnessframework.off.core.eval.EvaluationLimits;
+import org.openfitnessframework.off.core.eval.EvaluationPreparation;
+import org.openfitnessframework.off.core.eval.Evaluator;
+import org.openfitnessframework.off.core.eval.InventoryEntry;
+import org.openfitnessframework.off.core.eval.PreparationResult;
+import org.openfitnessframework.off.core.eval.PreparedEvaluation;
+import org.openfitnessframework.off.core.eval.ReportReason;
+import org.openfitnessframework.off.core.json.JsonObject;
+import org.openfitnessframework.off.core.json.JsonString;
+import org.openfitnessframework.off.core.json.JsonValue;
+import org.openfitnessframework.off.core.json.OffJson;
+import org.openfitnessframework.off.core.model.AcceptedTraceEntry;
+import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.core.model.DecisionError;
+import org.openfitnessframework.off.core.model.EvaluationRequest;
+import org.openfitnessframework.off.core.model.EvaluationStatus;
+import org.openfitnessframework.off.core.model.ExcludedTraceEntry;
+import org.openfitnessframework.off.core.model.FitnessDecision;
+import org.openfitnessframework.off.core.model.FitnessProfile;
+import org.openfitnessframework.off.core.model.Requirement;
+import org.openfitnessframework.off.core.model.RequirementResult;
+import org.openfitnessframework.off.core.resolve.ArtifactResolver;
+import org.openfitnessframework.off.core.value.Timestamps;
+import org.openfitnessframework.off.core.value.Uris;
+import org.openfitnessframework.off.evaluator.definition.SupportedSet;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationRecord.DefinitionUse;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationRecord.PolicyEntry;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationRecord.ReportEntry;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationRecord.ReportStatus;
+import org.openfitnessframework.off.evaluator.fetch.Allowance;
+import org.openfitnessframework.off.evaluator.resolve.PinnedArtifacts;
+import org.openfitnessframework.off.evaluator.resolve.ResolutionRecord;
+import org.openfitnessframework.off.evaluator.resolve.ResolveResult;
+import org.openfitnessframework.off.evaluator.resolve.ResolvedArtifacts;
+import org.openfitnessframework.off.evaluator.resolve.Resolver;
+import org.openfitnessframework.off.evaluator.resolve.UnusedFile;
+
+/**
+ * Evaluates supplied requests (PROJ-7): the {@code decidedAt} rules, the request pinned by the
+ * digest of its bytes, the organisation's authorized policies, PROJ-6 resolution and off-core's
+ * {@link Evaluator}, and the evaluation record. The clock and the id generator are injected; the
+ * evaluation itself uses neither. Thread-safe.
+ */
+public final class EvaluationService {
+
+  /** The request {@code id} in the decision when the bytes have no absolute-URI {@code id}. */
+  public static final String UNREADABLE_REQUEST = "urn:ova:unreadable-request";
+
+  /**
+   * Authorized in place of an organisation's empty set (off-core needs at least one); no source
+   * holds it, so pinning it gives {@code POLICY_UNAVAILABLE} as well (EC-1).
+   */
+  static final ArtifactRef NO_POLICY =
+      new ArtifactRef("urn:ova:no-authorized-policy", Digests.sha256(new byte[0]));
+
+  /** How far {@code evaluatedAt} may lie after the clock (AC-23). */
+  static final long MAX_SKEW_SECONDS = 60;
+
+  private static final EvaluationLimits LIMITS = EvaluationLimits.DEFAULTS;
+
+  private final Resolver resolver;
+  private final PolicyAuthority policies;
+  private final SupportedSet definitions;
+  private final org.openfitnessframework.off.core.model.Evaluator identity;
+  private final Clock clock;
+  private final Supplier<UUID> uuids;
+
+  /**
+   * Creates the service.
+   *
+   * @param resolver PROJ-6's resolver
+   * @param policies the organisations' authorized policies
+   * @param definitions the supported definitions
+   * @param identity {@code evaluator} of every decision
+   * @param clock the clock for {@code decidedAt}
+   * @param uuids random UUIDs (version 4) for decision ids
+   */
+  public EvaluationService(
+      Resolver resolver,
+      PolicyAuthority policies,
+      SupportedSet definitions,
+      org.openfitnessframework.off.core.model.Evaluator identity,
+      Clock clock,
+      Supplier<UUID> uuids) {
+    this.resolver = Objects.requireNonNull(resolver, "resolver");
+    this.policies = Objects.requireNonNull(policies, "policies");
+    this.definitions = Objects.requireNonNull(definitions, "definitions");
+    this.identity = Objects.requireNonNull(identity, "identity");
+    this.clock = Objects.requireNonNull(clock, "clock");
+    this.uuids = Objects.requireNonNull(uuids, "uuids");
+  }
+
+  /**
+   * The supported definitions.
+   *
+   * @return the set
+   */
+  public SupportedSet definitions() {
+    return definitions;
+  }
+
+  /**
+   * Evaluates one call.
+   *
+   * @param input the request, files, organisation and {@code decidedAt}
+   * @param allowance the evaluation's share of the byte budget; supplied files are already taken
+   * @return the decision with request and record, or why there is none
+   * @throws EvaluationCapacityException if the byte budget has no room in time
+   * @throws RuntimeException the policy store's failure ({@code StoreUnavailableException})
+   */
+  public EvaluationResult evaluate(EvaluationInput input, Allowance allowance) {
+    byte[] bytes = input.request();
+    Lenient lenient = Lenient.read(bytes);
+
+    Instant decidedAt;
+    Instant evaluatedAt = lenient.evaluatedAt();
+    Instant given = input.decidedAt();
+    if (given != null) {
+      if (evaluatedAt != null && given.isBefore(evaluatedAt)) {
+        return new EvaluationResult.DecidedAtBeforeEvaluatedAt();
+      }
+      decidedAt = given;
+    } else {
+      Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+      if (evaluatedAt != null && evaluatedAt.isAfter(now)) {
+        if (evaluatedAt.isAfter(now.plusSeconds(MAX_SKEW_SECONDS))) {
+          return new EvaluationResult.EvaluatedAtInFuture();
+        }
+        decidedAt = evaluatedAt;
+      } else {
+        decidedAt = now;
+      }
+    }
+
+    ArtifactRef requestRef = new ArtifactRef(lenient.id(), Digests.sha256(bytes));
+    String decisionId = "urn:uuid:" + uuids.get().toString().toLowerCase(java.util.Locale.ROOT);
+    byte[] requestJson = lenient.json() ? bytes : null;
+
+    EvaluationRequest request = lenient.request();
+    if (request == null) {
+      // AC-17: nothing is resolved and no source is asked
+      ArtifactResolver onlyRequest =
+          ref ->
+              ref.equals(requestRef)
+                  ? ArtifactResolver.Lookup.found(new java.io.ByteArrayInputStream(bytes))
+                  : ArtifactResolver.Lookup.missing("not resolved");
+      FitnessDecision decision =
+          Evaluator.create(
+                  onlyRequest, Set.of(NO_POLICY), definitions.definitions(), LIMITS, identity)
+              .evaluate(requestRef, decisionId, decidedAt);
+      List<UnusedFile> unused = new ArrayList<>();
+      for (byte[] file : input.files()) {
+        unused.add(new UnusedFile(Digests.sha256(file), file.length));
+      }
+      return new EvaluationResult.Decided(
+          decision,
+          requestJson,
+          new EvaluationRecord(List.of(), null, List.of(), new ResolutionRecord(List.of(), unused)),
+          0);
+    }
+
+    Set<ArtifactRef> authorized = authorized(input.organisation());
+    PolicyEntry policy =
+        new PolicyEntry(
+            request.trustPolicy(), policies.state(input.organisation(), request.trustPolicy()));
+    ResolveResult resolution =
+        resolver.resolve(
+            input.organisation(), input.files(), PinnedArtifacts.of(request), allowance);
+    if (resolution instanceof ResolveResult.Completed completed) {
+      long unusedBytes = 0;
+      for (UnusedFile file : completed.record().unusedFiles()) {
+        unusedBytes += file.size();
+      }
+      allowance.give(unusedBytes);
+      return decide(
+          request,
+          requestRef,
+          bytes,
+          requestJson,
+          decisionId,
+          decidedAt,
+          authorized,
+          policy,
+          completed);
+    }
+    ResolveResult.Limit limit = ((ResolveResult.ResourceLimit) resolution).limit();
+    FitnessDecision decision =
+        new FitnessDecision(
+            decisionId,
+            requestRef,
+            identity,
+            decidedAt,
+            EvaluationStatus.ERROR,
+            null,
+            List.of(),
+            List.of(new DecisionError("RESOURCE_LIMIT", limitMessage(limit))),
+            List.of(Evaluator.SUBMITTED_ONLY, Evaluator.NO_REVOCATION));
+    return new EvaluationResult.Decided(
+        decision,
+        requestJson,
+        new EvaluationRecord(notChecked(request), policy, List.of(), null),
+        0);
+  }
+
+  private EvaluationResult decide(
+      EvaluationRequest request,
+      ArtifactRef requestRef,
+      byte[] bytes,
+      byte @Nullable [] requestJson,
+      String decisionId,
+      Instant decidedAt,
+      Set<ArtifactRef> authorized,
+      PolicyEntry policy,
+      ResolveResult.Completed completed) {
+    ResolvedArtifacts artifacts = completed.artifacts();
+    ArtifactResolver offline = artifacts.resolverWith(requestRef, bytes);
+    FitnessDecision decision =
+        Evaluator.create(offline, authorized, definitions.definitions(), LIMITS, identity)
+            .evaluate(requestRef, decisionId, decidedAt);
+
+    List<ReportEntry> reports = notChecked(request);
+    FitnessProfile profile = null;
+    if (decision.evaluationStatus() == EvaluationStatus.COMPLETED) {
+      PreparationResult prepared =
+          EvaluationPreparation.prepare(
+              request, offline, authorized, definitions.definitions(), LIMITS);
+      if (prepared instanceof PreparedEvaluation p) {
+        reports = reports(p.inventory(), decision);
+        profile = p.profile();
+      }
+    }
+    if (profile == null) {
+      profile = profile(artifacts, request.profile());
+    }
+    return new EvaluationResult.Decided(
+        decision,
+        requestJson,
+        new EvaluationRecord(reports, policy, definitionsUsed(profile), completed.record()),
+        artifacts.totalBytes());
+  }
+
+  private Set<ArtifactRef> authorized(String organisation) {
+    Set<ArtifactRef> authorized = policies.authorized(organisation);
+    return authorized.isEmpty() ? Set.of(NO_POLICY) : authorized;
+  }
+
+  private static String limitMessage(ResolveResult.Limit limit) {
+    return switch (limit) {
+      case TOTAL_BYTES ->
+          "evaluation: RESOURCE_LIMIT: the resolved artifacts exceed the total limit of "
+              + Resolver.MAX_TOTAL_BYTES
+              + " bytes";
+      case DEADLINE -> "evaluation: RESOURCE_LIMIT: the resolution did not end before its deadline";
+    };
+  }
+
+  private static List<ReportEntry> notChecked(EvaluationRequest request) {
+    return request.reportResources().stream()
+        .map(ref -> new ReportEntry(ref, ReportStatus.NOT_CHECKED, List.of(), null))
+        .toList();
+  }
+
+  /** AC-31: the inventory, and for applicable reports the trace entries naming their id. */
+  static List<ReportEntry> reports(List<InventoryEntry> inventory, FitnessDecision decision) {
+    Set<String> accepted = new HashSet<>();
+    Map<String, SortedSet<String>> excluded = new TreeMap<>();
+    for (RequirementResult result : decision.requirementResults()) {
+      for (AcceptedTraceEntry entry : result.acceptedTrace()) {
+        accepted.add(entry.report());
+      }
+      for (ExcludedTraceEntry entry : result.excludedTrace()) {
+        excluded.computeIfAbsent(entry.report(), r -> new TreeSet<>()).addAll(entry.reasons());
+      }
+    }
+    List<ReportEntry> reports = new ArrayList<>();
+    for (InventoryEntry entry : inventory) {
+      reports.add(
+          switch (entry) {
+            case InventoryEntry.Applicable a -> {
+              String id = a.report().credential().id();
+              if (accepted.contains(id)) {
+                yield new ReportEntry(a.ref(), ReportStatus.ACCEPTED, List.of(), null);
+              }
+              SortedSet<String> reasons = excluded.get(id);
+              yield reasons == null
+                  ? new ReportEntry(a.ref(), ReportStatus.IRRELEVANT, List.of(), null)
+                  : new ReportEntry(a.ref(), ReportStatus.EXCLUDED, List.copyOf(reasons), null);
+            }
+            case InventoryEntry.Excluded e ->
+                new ReportEntry(e.ref(), ReportStatus.EXCLUDED, codes(e.reasons()), null);
+            case InventoryEntry.Quarantined q ->
+                new ReportEntry(q.ref(), ReportStatus.EXCLUDED, codes(q.reasons()), null);
+            case InventoryEntry.Duplicate d ->
+                new ReportEntry(d.ref(), ReportStatus.DUPLICATE, List.of(), d.primary());
+          });
+    }
+    return reports;
+  }
+
+  private static List<String> codes(List<ReportReason> reasons) {
+    return reasons.stream().map(r -> r.code().specName()).toList();
+  }
+
+  private static @Nullable FitnessProfile profile(ResolvedArtifacts artifacts, ArtifactRef ref) {
+    Optional<byte[]> bytes = artifacts.bytes(ref);
+    if (bytes.isEmpty()) {
+      return null;
+    }
+    Validation<FitnessProfile> parsed = FitnessProfile.read(bytes.get());
+    return parsed.isValid() ? parsed.value() : null;
+  }
+
+  /** AC-34: distinct definitions of the requirements, sorted by id, then digest value. */
+  private List<DefinitionUse> definitionsUsed(@Nullable FitnessProfile profile) {
+    if (profile == null) {
+      return List.of();
+    }
+    Set<ArtifactRef> refs =
+        new TreeSet<>(
+            Comparator.comparing(ArtifactRef::id)
+                .thenComparing(r -> r.digest().algorithm())
+                .thenComparing(r -> r.digest().value()));
+    for (Requirement requirement : profile.requirements()) {
+      refs.add(requirement.statement().definition());
+    }
+    return refs.stream().map(ref -> new DefinitionUse(ref, definitions.support(ref))).toList();
+  }
+
+  /**
+   * What the request bytes say before off-core reads them: strict JSON or not, {@code id}, {@code
+   * evaluatedAt} (AC-23, AC-27), and the request model if step 1 would accept the request itself
+   * (AC-17).
+   */
+  private record Lenient(
+      boolean json, String id, @Nullable Instant evaluatedAt, @Nullable EvaluationRequest request) {
+
+    static Lenient read(byte[] bytes) {
+      if (bytes.length > LIMITS.documentLimits().maxDocumentBytes()) {
+        return new Lenient(false, UNREADABLE_REQUEST, null, null);
+      }
+      Validation<JsonValue> parsed = OffJson.parse(bytes, LIMITS.documentLimits());
+      if (!parsed.isValid()) {
+        return new Lenient(false, UNREADABLE_REQUEST, null, null);
+      }
+      if (!(parsed.value() instanceof JsonObject object)) {
+        return new Lenient(true, UNREADABLE_REQUEST, null, null);
+      }
+      String id = UNREADABLE_REQUEST;
+      if (object.get("id").orElse(null) instanceof JsonString s && Uris.isAbsolute(s.value())) {
+        id = s.value();
+      }
+      Instant evaluatedAt = null;
+      JsonValue time = object.get("evaluatedAt").orElse(null);
+      if (time != null) {
+        Validation<Instant> instant = Timestamps.parse(time, "/evaluatedAt");
+        evaluatedAt = instant.isValid() ? instant.value() : null;
+      }
+      Validation<EvaluationRequest> request = EvaluationRequest.read(object);
+      EvaluationRequest valid =
+          request.isValid()
+                  && noExtensions(request.value().requiredExtensions())
+                  && request.value().reportResources().size() <= LIMITS.maxReportResources()
+              ? request.value()
+              : null;
+      return new Lenient(true, id, evaluatedAt, valid);
+    }
+
+    private static boolean noExtensions(@Nullable List<String> extensions) {
+      return extensions == null || extensions.isEmpty();
+    }
+  }
+}

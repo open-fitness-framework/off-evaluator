@@ -407,6 +407,102 @@ paths:
           $ref: "#/components/responses/PolicyInvalid"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /v1/definitions/supported:
+    get:
+      operationId: listSupportedDefinitions
+      summary: List the assertion definitions this OVA supports
+      description: >-
+        Public: no token needed, also without a configured gateway. One entry per supported
+        definition, sorted by `id`, then digest value: `plugin` (generic checks and the built-in
+        plug-in) or `generic-only`. A requirement whose definition is not listed is `UNKNOWN` with
+        `UNSUPPORTED_DEFINITION`, never a missing-evidence result. The documents themselves come
+        from the OFF Catalogue by digest. The set is read once when the OVA starts.
+      tags: [Evaluation]
+      security: []
+      responses:
+        "200":
+          description: The supported definitions; empty when none is configured.
+          headers:
+            Cache-Control:
+              description: Always `public, max-age=300`.
+              schema:
+                type: string
+                const: public, max-age=300
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SupportedDefinitions"
+  /v1/evaluations:
+    post:
+      operationId: evaluate
+      summary: Evaluate a request and get a fitness decision
+      description: >-
+        Evaluates an EvaluationRequest of the OFF specification for your organisation and answers
+        the decision, the request it pinned and a record of what happened. Needs `ova:evaluate`.
+        The body is either the request itself (`application/json`, the exact bytes are the
+        request, whatever they hold) or `multipart/form-data` with one part `request` and any
+        number of parts `file` (a profile or reports picked from a computer); file names, part
+        content types and part order have no effect. Pinned artifacts are read from supplied files,
+        the cache, the OFF Catalogue, mirrors and `id` locations; the trust policy only from your
+        organisation's policies that are not retired ("Assessors you trust"). An evaluation error
+        is a decision too and answers 200. The OVA stores no decision, request or record: keeping
+        them, and the exact request file, is the caller's task.
+      tags: [Evaluation]
+      parameters:
+        - name: decidedAt
+          in: query
+          required: false
+          description: >-
+            The decision's `decidedAt`, a timestamp `YYYY-MM-DDTHH:MM:SSZ`, at most once; not
+            earlier than the request's `evaluatedAt`. Without it, the OVA's clock in whole seconds
+            (the request's `evaluatedAt` when that is at most 60 seconds later).
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: The EvaluationRequest bytes; any bytes are accepted and evaluated.
+          multipart/form-data:
+            schema:
+              type: object
+              required: [request]
+              properties:
+                request:
+                  type: string
+                  format: binary
+                  description: The EvaluationRequest bytes, exactly once.
+                file:
+                  type: array
+                  description: Supplied files, matched to pinned artifacts by SHA-256; at most 10,001.
+                  items:
+                    type: string
+                    format: binary
+      responses:
+        "200":
+          description: A decision (also an evaluation error), the received request and the record.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluationAnswer"
+        "400":
+          $ref: "#/components/responses/EvaluationBadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/EvaluationTime"
+        "503":
+          $ref: "#/components/responses/EvaluationUnavailable"
 tags:
   - name: Operations
     description: Probes and the API description; public, no sign-in.
@@ -416,6 +512,9 @@ tags:
     description: >-
       Your organisation's trust policies ("Assessors you trust"): list, read, compare, publish and
       retire versions. Versions are write-once and named by the SHA-256 of their exact bytes.
+  - name: Evaluation
+    description: >-
+      Fitness decisions for evaluation requests, and the assertion definitions this OVA supports.
 security:
   - gateway: []
 components:
@@ -560,7 +659,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     UnsupportedMediaType:
-      description: UNSUPPORTED_MEDIA_TYPE; nothing is stored.
+      description: UNSUPPORTED_MEDIA_TYPE; nothing is stored or evaluated.
       headers:
         Cache-Control:
           $ref: "#/components/headers/NoStore"
@@ -593,6 +692,54 @@ components:
       description: >-
         GATEWAY_NOT_CONFIGURED, or GATEWAY_JWKS_UNAVAILABLE or STORE_UNAVAILABLE with
         `Retry-After`.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    EvaluationBadRequest:
+      description: >-
+        INVALID_BODY (a multipart body without exactly one `request` part, with a part of another
+        name, or that cannot be parsed) or INVALID_DECIDED_AT.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RequestTooLarge:
+      description: >-
+        REQUEST_TOO_LARGE: the body is larger than `OVA_EVALUATION_MAX_BODY_BYTES` (64 MiB by
+        default), or has more than 10,001 `file` parts.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    EvaluationTime:
+      description: >-
+        EVALUATED_AT_IN_FUTURE (the request's `evaluatedAt` is more than 60 seconds after the
+        OVA's clock; set `decidedAt` or correct `evaluatedAt`) or DECIDED_AT_BEFORE_EVALUATED_AT.
+        No decision.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    EvaluationUnavailable:
+      description: >-
+        GATEWAY_NOT_CONFIGURED, or with `Retry-After` GATEWAY_JWKS_UNAVAILABLE, STORE_UNAVAILABLE
+        (the policy store cannot be reached; never a decision) or EVALUATION_CAPACITY (the instance
+        had no room for the evaluation within 10 seconds). No decision.
       headers:
         Cache-Control:
           $ref: "#/components/headers/NoStore"
@@ -903,6 +1050,241 @@ components:
             column:
               type: integer
               minimum: 1
+    ArtifactRef:
+      type: object
+      required: [id, digest]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        digest:
+          $ref: "#/components/schemas/Digest"
+    SupportedDefinitions:
+      type: object
+      required: [definitions]
+      additionalProperties: false
+      properties:
+        definitions:
+          type: array
+          items:
+            type: object
+            required: [id, digest, support]
+            additionalProperties: false
+            properties:
+              id:
+                type: string
+              digest:
+                $ref: "#/components/schemas/Digest"
+              support:
+                type: string
+                enum: [plugin, generic-only]
+    EvaluationAnswer:
+      type: object
+      required: [decision, request, record]
+      additionalProperties: false
+      properties:
+        decision:
+          $ref: "#/components/schemas/FitnessDecision"
+        request:
+          description: >-
+            The received request as JSON when its bytes are strict JSON, otherwise `null`. For
+            reading only: the decision pins the SHA-256 of the bytes received, so keep the exact
+            file.
+        record:
+          $ref: "#/components/schemas/EvaluationRecord"
+    FitnessDecision:
+      type: object
+      description: >-
+        A FitnessDecision of the OFF specification (§11), as off-core writes it. `request` pins the
+        bytes received (`id` the request's `id`, or `urn:ova:unreadable-request`); `id` is a fresh
+        `urn:uuid:`; `evaluator.id` is `OVA_EVALUATOR_ID`, `evaluator.version` the OVA's version.
+      required:
+        - specVersion
+        - type
+        - id
+        - request
+        - evaluator
+        - decidedAt
+        - evaluationStatus
+        - result
+        - requirementResults
+        - errors
+        - limitations
+      properties:
+        type:
+          const: FitnessDecision
+        id:
+          type: string
+          pattern: "^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        request:
+          $ref: "#/components/schemas/ArtifactRef"
+        evaluator:
+          type: object
+          required: [id, version]
+          properties:
+            id:
+              type: string
+            version:
+              type: string
+        decidedAt:
+          type: string
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        evaluationStatus:
+          type: string
+          enum: [completed, error]
+        result:
+          enum: [FIT, NOT_FIT, NOT_ASSESSABLE, null]
+        requirementResults:
+          type: array
+        errors:
+          type: array
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code:
+                type: string
+              message:
+                type: string
+        limitations:
+          type: array
+          items:
+            type: string
+    EvaluationRecord:
+      type: object
+      description: >-
+        What happened in the evaluation. Holds no base URL, query string, token, file name,
+        artifact bytes or policy content.
+      required: [reports, trustPolicy, definitions, resolution]
+      additionalProperties: false
+      properties:
+        reports:
+          type: array
+          description: >-
+            One entry per `reportResources` entry, in request order; empty when the request bytes
+            are not a valid request. `not-checked` when the decision is an evaluation error.
+          items:
+            type: object
+            required: [id, digest, status]
+            additionalProperties: false
+            properties:
+              id:
+                type: string
+              digest:
+                $ref: "#/components/schemas/Digest"
+              status:
+                type: string
+                enum: [accepted, excluded, duplicate, irrelevant, not-checked]
+              reasons:
+                type: array
+                description: "`excluded` only: the reason codes."
+                items:
+                  type: string
+              duplicateOf:
+                $ref: "#/components/schemas/ArtifactRef"
+                description: "`duplicate` only: the entry that carries the state."
+        trustPolicy:
+          description: The pinned trust policy and its state; `null` when the request is not valid.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, digest, state]
+              additionalProperties: false
+              properties:
+                id:
+                  type: string
+                digest:
+                  $ref: "#/components/schemas/Digest"
+                state:
+                  type: string
+                  enum: [authorized, retired, not-in-store]
+        definitions:
+          type: array
+          description: >-
+            The distinct definitions the profile's requirements use, sorted by `id`, then digest
+            value; empty unless the profile was resolved and valid.
+          items:
+            type: object
+            required: [id, digest, support]
+            additionalProperties: false
+            properties:
+              id:
+                type: string
+              digest:
+                $ref: "#/components/schemas/Digest"
+              support:
+                type: string
+                enum: [plugin, generic-only, unsupported]
+        resolution:
+          description: >-
+            Where every pinned artifact came from; `null` when a resource limit ended the
+            resolution.
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/ResolutionRecord"
+    ResolutionRecord:
+      type: object
+      required: [artifacts, unusedFiles]
+      additionalProperties: false
+      properties:
+        artifacts:
+          type: array
+          description: Profile, trust policy, then reports in request order.
+          items:
+            type: object
+            required: [role, id, digest, asked, outcome]
+            additionalProperties: false
+            properties:
+              role:
+                type: string
+                enum: [profile, trustPolicy, report]
+              id:
+                type: string
+              digest:
+                $ref: "#/components/schemas/Digest"
+              asked:
+                type: array
+                description: The sources asked that did not provide the artifact, in order.
+                items:
+                  type: object
+                  required: [source, answer]
+                  additionalProperties: false
+                  properties:
+                    source:
+                      type: string
+                      description: "`supplied`, `policy-store`, `ofc`, `mirror-<n>` or `id-location`."
+                    answer:
+                      type: string
+                      enum: [not-found, deleted, other-bytes, too-large, unavailable]
+                    deletedAt:
+                      type: string
+                    reason:
+                      type: string
+                    cause:
+                      type: string
+                      enum: [timeout, connection, refused, status]
+                    status:
+                      type: integer
+              outcome:
+                type: string
+                enum: [resolved, missing]
+              source:
+                type: string
+              fromCache:
+                type: boolean
+        unusedFiles:
+          type: array
+          description: Supplied files no pinned artifact used, sorted by digest value.
+          items:
+            type: object
+            required: [digest, size]
+            additionalProperties: false
+            properties:
+              digest:
+                $ref: "#/components/schemas/Digest"
+              size:
+                type: integer
+                minimum: 0
     ProblemCode:
       type: string
       description: >-
@@ -924,6 +1306,12 @@ components:
         - POLICY_INVALID
         - POLICY_TOO_LARGE
         - UNSUPPORTED_MEDIA_TYPE
+        - INVALID_BODY
+        - INVALID_DECIDED_AT
+        - REQUEST_TOO_LARGE
+        - EVALUATED_AT_IN_FUTURE
+        - DECIDED_AT_BEFORE_EVALUATED_AT
+        - EVALUATION_CAPACITY
         - STORE_UNAVAILABLE
         - INTERNAL_ERROR
     Problem:

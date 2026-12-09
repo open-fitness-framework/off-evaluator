@@ -38,6 +38,18 @@ public enum ProblemCode {
   POLICY_TOO_LARGE,
   /** 415: the body is not {@code application/json}. */
   UNSUPPORTED_MEDIA_TYPE,
+  /** 400: a {@code multipart/form-data} body without exactly one {@code request} part. */
+  INVALID_BODY,
+  /** 400: {@code decidedAt} is not one timestamp {@code YYYY-MM-DDTHH:MM:SSZ}. */
+  INVALID_DECIDED_AT,
+  /** 413: the evaluation body is larger than the limit, or has too many files. */
+  REQUEST_TOO_LARGE,
+  /** 422: the request's {@code evaluatedAt} is more than 60 seconds in the future. */
+  EVALUATED_AT_IN_FUTURE,
+  /** 422: {@code decidedAt} is earlier than the request's {@code evaluatedAt}. */
+  DECIDED_AT_BEFORE_EVALUATED_AT,
+  /** 503: the instance has no room for another evaluation right now. */
+  EVALUATION_CAPACITY,
   /** 503: the policy store cannot be reached. */
   STORE_UNAVAILABLE,
   /** 500: an unexpected error. */

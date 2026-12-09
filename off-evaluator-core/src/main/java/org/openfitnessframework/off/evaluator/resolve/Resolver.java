@@ -33,6 +33,7 @@ import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.core.json.OffJson;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.Digest;
+import org.openfitnessframework.off.evaluator.fetch.Allowance;
 import org.openfitnessframework.off.evaluator.fetch.FetchLimits;
 import org.openfitnessframework.off.evaluator.fetch.FetchLocation;
 import org.openfitnessframework.off.evaluator.fetch.FetchResult;
@@ -165,6 +166,26 @@ public final class Resolver {
    */
   public ResolveResult resolve(
       @Nullable String organisation, List<byte[]> supplied, PinnedArtifacts pinned) {
+    return resolve(organisation, supplied, pinned, Allowance.NONE);
+  }
+
+  /**
+   * Resolves every pinned artifact, taking the bytes it holds from an allowance (PROJ-7, AC-39):
+   * the bytes each fetch receives, cache hits and store policies. Supplied files are not taken
+   * again. Bytes of a fetch that resolves nothing are given back; resolved bytes stay taken.
+   *
+   * @param organisation the caller's organisation, for the trust policy; {@code null} if none
+   * @param supplied files the caller supplied, matched by the SHA-256 the OVA computes
+   * @param pinned the pinned artifacts
+   * @param allowance the evaluation's allowance
+   * @return the verified bytes and the record, or the limit that ended the resolution
+   * @throws RuntimeException the trust policy source's or the allowance's failure
+   */
+  public ResolveResult resolve(
+      @Nullable String organisation,
+      List<byte[]> supplied,
+      PinnedArtifacts pinned,
+      Allowance allowance) {
     Instant deadline = clock.instant().plus(settings.deadline());
     SuppliedFiles files = new SuppliedFiles(supplied);
     List<Key> order = new ArrayList<>();
@@ -183,7 +204,7 @@ public final class Resolver {
     try {
       CompletionService<Walk> completion = new ExecutorCompletionService<>(executor);
       for (Task task : tasks) {
-        completion.submit(() -> walk(task, organisation, files, evaluationPermits));
+        completion.submit(() -> walk(task, organisation, files, evaluationPermits, allowance));
       }
       Map<Task, Walk> walks = new HashMap<>();
       Map<ArtifactRef, byte[]> resolved = new LinkedHashMap<>();
@@ -199,10 +220,14 @@ public final class Resolver {
         Walk walk = result(done);
         walks.put(walk.task(), walk);
         byte[] bytes = walk.bytes();
-        if (bytes != null && resolved.putIfAbsent(walk.task().ref(), bytes) == null) {
-          total += bytes.length;
-          if (total > maxTotalBytes) {
-            return new ResolveResult.ResourceLimit(ResolveResult.Limit.TOTAL_BYTES);
+        if (bytes != null) {
+          if (resolved.putIfAbsent(walk.task().ref(), bytes) == null) {
+            total += bytes.length;
+            if (total > maxTotalBytes) {
+              return new ResolveResult.ResourceLimit(ResolveResult.Limit.TOTAL_BYTES);
+            }
+          } else if (walk.counted()) {
+            allowance.give(bytes.length);
           }
         }
       }
@@ -258,7 +283,11 @@ public final class Resolver {
   }
 
   private Walk walk(
-      Task task, @Nullable String organisation, SuppliedFiles files, Semaphore evaluationPermits)
+      Task task,
+      @Nullable String organisation,
+      SuppliedFiles files,
+      Semaphore evaluationPermits,
+      Allowance allowance)
       throws InterruptedException {
     ArtifactRef ref = task.ref();
     List<AskedSource> asked = new ArrayList<>();
@@ -266,7 +295,8 @@ public final class Resolver {
       if (policies != null) {
         Optional<byte[]> stored = policies.find(organisation, ref);
         if (stored.isPresent() && matches(ref, stored.get())) {
-          return Walk.resolved(task, asked, POLICY_STORE, false, stored.get());
+          allowance.take(stored.get().length);
+          return Walk.resolved(task, asked, POLICY_STORE, false, stored.get(), true);
         }
         asked.add(new AskedSource(POLICY_STORE, new Answer.NotFound()));
       }
@@ -276,7 +306,7 @@ public final class Resolver {
     if (!files.files.isEmpty()) {
       Optional<byte[]> file = files.usable(ref.digest());
       if (file.isPresent()) {
-        return Walk.resolved(task, asked, SUPPLIED, false, file.get());
+        return Walk.resolved(task, asked, SUPPLIED, false, file.get(), false);
       }
       asked.add(
           new AskedSource(
@@ -286,7 +316,8 @@ public final class Resolver {
 
     Optional<ArtifactCache.Hit> hit = cache.get(ref.digest());
     if (hit.isPresent()) {
-      return Walk.resolved(task, asked, hit.get().source(), true, hit.get().bytes());
+      allowance.take(hit.get().bytes().length);
+      return Walk.resolved(task, asked, hit.get().source(), true, hit.get().bytes(), true);
     }
 
     Fetcher network = fetcher;
@@ -322,11 +353,11 @@ public final class Resolver {
       if (Thread.currentThread().isInterrupted()) {
         throw new InterruptedException("resolution cancelled");
       }
-      Fetched fetched = fetch(network, source, ref, evaluationPermits);
+      Fetched fetched = fetch(network, source, ref, evaluationPermits, allowance);
       byte[] bytes = fetched.bytes();
       if (bytes != null) {
         cache.put(ref.digest(), bytes, source.name());
-        return Walk.resolved(task, asked, source.name(), false, bytes);
+        return Walk.resolved(task, asked, source.name(), false, bytes, true);
       }
       asked.add(new AskedSource(source.name(), Objects.requireNonNull(fetched.answer())));
     }
@@ -334,14 +365,22 @@ public final class Resolver {
   }
 
   private Fetched fetch(
-      Fetcher network, Source source, ArtifactRef ref, Semaphore evaluationPermits)
+      Fetcher network,
+      Source source,
+      ArtifactRef ref,
+      Semaphore evaluationPermits,
+      Allowance allowance)
       throws InterruptedException {
     evaluationPermits.acquire();
     try {
       instancePermits.acquire();
       try {
         long start = System.nanoTime();
-        Fetched fetched = fetched(network.get(source.location(), ACCEPT), source, ref);
+        FetchResult result = network.get(source.location(), ACCEPT, allowance);
+        Fetched fetched = fetched(result, source, ref);
+        if (fetched.bytes() == null && result instanceof FetchResult.Fetched unused) {
+          allowance.give(unused.body().length);
+        }
         LOG.info(
             "fetch source={} scheme={} host={} path={} answer={} durationMs={}",
             source.name(),
@@ -458,14 +497,24 @@ public final class Resolver {
   // the bytes are only passed on inside this class
   @SuppressWarnings("ArrayRecordComponent")
   private record Walk(
-      Task task, List<AskedSource> asked, Outcome outcome, byte @Nullable [] bytes) {
+      Task task,
+      List<AskedSource> asked,
+      Outcome outcome,
+      byte @Nullable [] bytes,
+      boolean counted) {
     static Walk resolved(
-        Task task, List<AskedSource> asked, String source, boolean fromCache, byte[] bytes) {
-      return new Walk(task, List.copyOf(asked), new Outcome.Resolved(source, fromCache), bytes);
+        Task task,
+        List<AskedSource> asked,
+        String source,
+        boolean fromCache,
+        byte[] bytes,
+        boolean counted) {
+      return new Walk(
+          task, List.copyOf(asked), new Outcome.Resolved(source, fromCache), bytes, counted);
     }
 
     static Walk missing(Task task, List<AskedSource> asked) {
-      return new Walk(task, List.copyOf(asked), new Outcome.Missing(), null);
+      return new Walk(task, List.copyOf(asked), new Outcome.Missing(), null, false);
     }
   }
 
