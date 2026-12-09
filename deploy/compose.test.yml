@@ -40,6 +40,14 @@ services:
       OVA_DATABASE_USER: ova
       OVA_DATABASE_PASSWORD_FILE: /run/secrets/ova_db_password
       HEALTH_TOKEN_FILE: /run/secrets/health_token
+      # Gateway sign-in for the E2E tests (PROJ-5): the E2E run on the CI runner makes ES256 and RS256
+      # keys at test time and serves their public JWKS over http on port 18443 of the runner host.
+      OVA_GATEWAY_ISSUER: https://gateway.test
+      OVA_GATEWAY_AUDIENCE: off-evaluator
+      OVA_GATEWAY_JWKS_URL: http://e2e-gateway.test:18443/jwks.json
+      OVA_FETCH_ALLOWED_HOSTS: e2e-gateway.test
+    extra_hosts:
+      - "e2e-gateway.test:host-gateway"
     secrets:
       - ova_db_password
       - health_token
