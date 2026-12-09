@@ -47,9 +47,25 @@ class DatabaseMigratorIntegrationTest {
     MigrationOutcome first = migrator.migrate(settings);
     MigrationOutcome second = migrator.migrate(settings);
 
-    assertThat(first.migrationsApplied()).isGreaterThanOrEqualTo(0);
-    assertThat(second.migrationsApplied()).isZero();
-    assertThat(second.schemaVersion()).isEqualTo(first.schemaVersion());
+    assertThat(first).isEqualTo(new MigrationOutcome(1, "1"));
+    assertThat(second).isEqualTo(new MigrationOutcome(0, "1"));
+  }
+
+  @Test
+  void createsThePolicyStoreOnAnEmptyDatabase() throws SQLException {
+    DatabaseSettings settings = database("store");
+
+    new DatabaseMigrator().migrate(settings);
+
+    try (Connection c = postgres.getDatabase("postgres", "store").getConnection();
+        Statement s = c.createStatement();
+        ResultSet rs =
+            s.executeQuery(
+                "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"
+                    + " AND table_name IN ('policy_version', 'policy_change')")) {
+      assertThat(rs.next()).isTrue();
+      assertThat(rs.getInt(1)).isEqualTo(2);
+    }
   }
 
   @Test
