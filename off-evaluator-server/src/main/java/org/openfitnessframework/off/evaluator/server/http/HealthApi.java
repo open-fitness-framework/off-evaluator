@@ -5,6 +5,7 @@ import io.javalin.http.Context;
 import io.javalin.http.HttpStatus;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -27,7 +28,10 @@ public final class HealthApi {
   private final ReadinessCheck readiness;
   private final Supplier<HealthReport> report;
   private final HealthSettings settings;
+
+  /** SHA-256 of the health token; empty if there is none. */
   private final byte[] token;
+
   private final Responses responses;
 
   /**
@@ -46,7 +50,8 @@ public final class HealthApi {
     this.readiness = Objects.requireNonNull(readiness, "readiness");
     this.report = Objects.requireNonNull(report, "report");
     this.settings = Objects.requireNonNull(settings, "settings");
-    this.token = settings.token();
+    byte[] configured = settings.token();
+    this.token = configured.length == 0 ? configured : sha256(configured);
     this.responses = new Responses(catalogue);
   }
 
@@ -116,6 +121,15 @@ public final class HealthApi {
       return false;
     }
     byte[] presented = header.substring(BEARER.length()).getBytes(StandardCharsets.UTF_8);
-    return MessageDigest.isEqual(presented, token);
+    // digests of equal length: the comparison reveals neither content nor length
+    return MessageDigest.isEqual(sha256(presented), token);
+  }
+
+  private static byte[] sha256(byte[] bytes) {
+    try {
+      return MessageDigest.getInstance("SHA-256").digest(bytes);
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is part of every JDK", e);
+    }
   }
 }
