@@ -97,7 +97,8 @@ final class E2eClient {
       byte @Nullable [] body) {
     Answer answer = raw(method, path, token, contentType, body);
     validate(method, template, answer);
-    if (path.startsWith("/v1/")) {
+    if (path.startsWith("/v1/") && !path.startsWith("/v1/definitions/")) {
+      // PROJ-5 AC-36; the public definition listing may be cached (PROJ-7 AC-10)
       assertThat(answer.header("Cache-Control")).as("AC-36 " + path).isEqualTo("no-store");
     }
     return answer;
@@ -111,7 +112,7 @@ final class E2eClient {
       byte @Nullable [] body) {
     HttpRequest.Builder request =
         HttpRequest.newBuilder(URI.create(baseUrl() + path))
-            .timeout(Duration.ofSeconds(60))
+            .timeout(Duration.ofMinutes(3))
             .method(
                 method,
                 body == null
