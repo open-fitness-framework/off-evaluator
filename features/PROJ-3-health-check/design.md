@@ -88,5 +88,5 @@ Yes: three HTTP endpoints of `ova serve`.
 - **Server, HTTP:** `HealthApi` serves `/livez`, `/readyz` and `/health`; `/health` answers the new problem `HEALTH_TOKEN_REFUSED` (401, `WWW-Authenticate: Bearer`) for every missing, malformed or wrong token. The scheme `Bearer` is accepted in any case. `/health`, its schema and the problem are in the OpenAPI document.
 - **`ova serve`:** builds `db` always, `gateway-jwks` only with a gateway and `ofc` only with `OVA_OFC_BASE_URL`; `HEALTH_TOKEN` stops it with exit code 2.
 - **E2E:** `HealthE2eTest` and the OFC stand-in `E2eOfc` (port 18444). The token is the test value in `deploy/test-secrets/health-token`; `commit` and `version` are compared with the labels of the image under test (`IMAGE`) and, in GitHub Actions, with `GITHUB_SHA`.
-- **Compose:** besides the OFC settings, `ova` got a healthcheck on `/livez`. The image has no `curl`, so the check uses bash's `/dev/tcp`.
+- **Compose:** besides the OFC settings, `ova` got a healthcheck on `/livez`. It uses bash's `/dev/tcp` so that it does not depend on `curl` in the runtime image.
 - **Deviation:** none from the plan.
