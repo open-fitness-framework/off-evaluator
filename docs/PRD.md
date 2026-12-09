@@ -22,7 +22,7 @@ All callers come through the OFF gateway of the combined OFE + OFC + OVA deploym
 
 The first version implements the OFF core of specification 0.3-draft and no extensions. It provides:
 
-- a **trust policy store**: versioned, immutable policies per organisation, changed only by policy administrators, with change records kept outside the policy, drafts from JWKS URLs and the OFC issuer directory, and a diff before publishing;
+- a **trust policy store**: versioned, immutable policies per organisation, changed only by policy administrators, with change records kept outside the policy, permanent retiring of a version (e.g. after a key leak), drafts from JWKS URLs and the OFC issuer directory, and a diff before publishing;
 - **evaluation of supplied requests**, with every pinned artifact resolved from the call, the store, the OFC or configured HTTPS locations under the retrieval controls of Section 13;
 - **request building**: the OVA finds the profile and all reports about an asset in the OFC (negative and withdrawn ones included), pins their bytes and states its discovery scope in the decision;
 - **open trust**: an explicit opt-out from a curated trust policy, for callers who do not (yet) decide whom to trust;
@@ -52,7 +52,7 @@ Each call returns the decision, the pinned request and an evaluation record. The
   - `off-evaluator-core` holds the domain and knows no HTTP or picocli; `off-evaluator-server` is the HTTP adapter and the `ova` command line; the conformance adapter is a module of its own;
   - the HTTP API lives under `/v1/` and is described by a hand-written OpenAPI 3.1 document at `/openapi.json`; responses are tested against it;
   - determinism: for a given request, policy and configuration (supported definitions, built-in plug-ins), the result, requirement results, traces, errors and limitations are the same on every run and every machine. Evaluation adds no clock: `evaluatedAt` is explicit in every request, and only the request builder sets it from the clock when the caller omits it;
-  - the policy store is write-once: each version is a valid `TrustPolicy`, identified by id + digest; who changed what and when is store metadata, never a member of the policy.
+  - the policy store is write-once: each version is a valid `TrustPolicy`, identified by id + digest; who changed what and when is store metadata, never a member of the policy. A policy administrator can retire a version permanently: it stays listed and readable, but no request can pin it any more (PROJ-4).
 - **Supported definitions:** one built-in plug-in, for the specification's example definition `https://defs.example.org/off/attribute-completeness/1.0` (Appendix A and its conformance case). The OFE's definitions (schema conformity, attribute completeness) and the four of `off-checks-inspire-tn` are supported generic only, from definition documents shipped at exact digests. No plug-in JAR loading in the first version.
 - **API decisions:**
   - `GET /v1/definitions/supported` is public, like `/openapi.json`, `/livez` and `/readyz`;
@@ -68,7 +68,7 @@ Each call returns the decision, the pinned request and an evaluation record. The
   - no tokens, request bodies, report or policy content, key material or URL query strings in logs or error messages.
 - **Data protection:** GDPR. The OVA processes no data assets, only reports, profiles and policies. The only personal data it stores is the pseudonymous `sub` of whoever changed a policy (including the caller who triggered an open-trust policy); the mapping to a person stays with the gateway. An operator command pseudonymises a `sub` on request without changing any policy bytes or digests.
 - **Hosting:** none in this project. The OVA is delivered as an OCI image on GHCR and a runnable JAR. It runs in the combined OFE + OFC + OVA deployment, which owns the environments, the gateway, secrets, backups, monitoring and an EU data location. The OVA's database is its own database and role on the deployment's shared PostgreSQL instance. See [`docs/operations.md`](operations.md).
-- **Retention:** decisions and requests are not stored; keeping them is the caller's responsibility, and the API documentation says so. Policy versions and their change records are kept indefinitely, so that earlier decisions stay reproducible.
+- **Retention:** decisions and requests are not stored; keeping them is the caller's responsibility, and the API documentation says so. Policy versions and their change records are kept indefinitely, so that earlier decisions stay reproducible, unless a policy administrator retired the version: a re-run under a retired version ends with POLICY_UNAVAILABLE.
 - **Resources:** 1 GB memory limit per instance, idle RSS at most 256 MB; artifact bytes in flight across concurrent evaluations are bounded, so that the limit holds; several instances may run side by side.
 - **UI language(s):** none of its own; API messages, OpenAPI descriptions and CLI texts are English only, no i18n. People use the OVA through `off-ui`.
 - **Spec tracking:** the OVA tracks `0.3-draft`. Ambiguities are raised as issues on the specification repository.
