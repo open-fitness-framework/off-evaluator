@@ -68,10 +68,10 @@
 
 ### Response
 - [ ] AC-26: Given an evaluation that produced a decision (also an evaluation error), then the answer is `200` `application/json` with `Cache-Control: no-store` and exactly the members `decision`, `request` and `record`.
-- [ ] AC-27: Given the answer, then `decision` is the `FitnessDecision` as off-core returned it. Its `request` member has as digest the SHA-256 of the request bytes received, and as `id` the request's `id` when the bytes are a JSON object whose `id` is an absolute URI, otherwise `urn:ova:unreadable-request`.
+- [ ] AC-27: Given the answer, then `decision` is the `FitnessDecision` as off-core returned it, except the `RESOURCE_LIMIT` decision of AC-30, which the OVA writes in the same form. Its `request` member has as digest the SHA-256 of the request bytes received, and as `id` the request's `id` when the bytes are a JSON object whose `id` is an absolute URI, otherwise `urn:ova:unreadable-request`.
 - [ ] AC-28: Given the answer, then `request` is the received request as a JSON value when the bytes are JSON, otherwise `null`.
 - [ ] AC-29: Given the same request bytes, supplied files, policy store contents and supported definitions, when the evaluation runs twice, then the two decisions are equal except `id` and `decidedAt`, and the two records are equal except `resolution`; neither depends on the order of the supplied files.
-- [ ] AC-30: Given the resolution ends with `RESOURCE_LIMIT` (PROJ-6: more than 256 MiB in all, or the deadline passed), then the decision is an evaluation error: `evaluationStatus` `error`, `result` `null`, `requirementResults` empty, `errors` with exactly one entry with code `RESOURCE_LIMIT`, and `limitations` the two fixed lines off-core writes ("Submitted-only evidence set; no discovery was performed." and "No revocation channel was checked.").
+- [ ] AC-30: Given the resolution ends with `RESOURCE_LIMIT` (PROJ-6: more than 256 MiB in all, or the deadline passed), then the decision is an evaluation error: `evaluationStatus` `error`, `result` `null`, `requirementResults` empty, `errors` with exactly one entry with code `RESOURCE_LIMIT`, and `limitations` the two fixed lines off-core writes ("Submitted-only evidence set; no discovery was performed." and "No revocation channel was checked."). In the record, every entry of `record.reports` is `not-checked`, `record.trustPolicy` is as in AC-33, `record.definitions` is empty, and `record.resolution` is `null`, because PROJ-6 hands on no record when a limit ends the resolution.
 
 ### Evaluation record
 - [ ] AC-31: Given a completed decision, then `record.reports` has one entry per `reportResources` entry, in request order, each with `id`, `digest` and exactly one `status`:
@@ -82,7 +82,7 @@
 - [ ] AC-32: Given a decision that is an evaluation error, then every entry of `record.reports` has status `not-checked`; given request bytes that do not read as a valid request (AC-17), then `record.reports` is empty.
 - [ ] AC-33: Given a request that reads as a valid request, then `record.trustPolicy` has the pinned policy's `id`, `digest` and `state`: `authorized`, `retired` (a version of the caller's organisation that is retired), or `not-in-store` (no version of the caller's organisation has that `id` and digest, which includes another organisation's policy). For other request bytes `record.trustPolicy` is `null`.
 - [ ] AC-34: Given the profile was resolved and valid, then `record.definitions` lists each distinct definition (`id` and `digest`) its requirements use, sorted by `id`, then by digest value, with `support` `plugin`, `generic-only` or `unsupported`; otherwise `record.definitions` is empty.
-- [ ] AC-35: Given a record, then `record.resolution` is PROJ-6's resolution record as JSON:
+- [ ] AC-35: Given a resolution that completed, then `record.resolution` is PROJ-6's resolution record as JSON:
   - `artifacts`: one entry per pinned artifact in PROJ-6's order (profile, trust policy, then reports in request order), each with `role` (`profile`, `trustPolicy`, `report`), `id`, `digest`, `asked` and `outcome`; `outcome` is `resolved` with `source` and `fromCache` (boolean), or `missing`;
   - `asked`: the sources that were asked and did not provide the artifact, in order, each with `source` and `answer` (`not-found`, `deleted`, `other-bytes`, `too-large` or `unavailable`); `deleted` has `deletedAt` and `reason` when the OFC gave them in a well-formed shape; `unavailable` has `cause` (`timeout`, `connection`, `refused` or `status`), and with `status` also `status`, the HTTP status as an integer;
   - `unusedFiles`: the supplied files no pinned artifact used, each with `digest` and `size` in bytes, sorted by digest value.
@@ -108,7 +108,7 @@
 - EC-2: The request pins a policy id and digest of another organisation → the same as an unknown policy: `POLICY_UNAVAILABLE` and `not-in-store`; nothing tells the caller that the policy exists elsewhere.
 - EC-3: The same report is pinned twice in `reportResources` → it is resolved once (PROJ-6); the second entry is `duplicate` with `duplicateOf` naming the first.
 - EC-4: Two applicable reports from different issuers have the same payload `id`, so trace entries name both → each entry takes the status derived from the trace entries with that `id`.
-- EC-5: A supplied file equals the request bytes, or is supplied twice → it is used at most once as an artifact and otherwise listed once in `unusedFiles`.
+- EC-5: A file is supplied twice → when a pinned artifact uses it, it is used once and neither copy is listed as unused; otherwise each copy is listed in `unusedFiles` (PROJ-6). A file equal to the request bytes is listed as unused unless the request pins it.
 - EC-6: The caller closes the connection during an evaluation → its fetches are cancelled and its bytes released; nothing is logged as an error.
 - EC-7: A `decidedAt` query parameter is given more than once → `400 INVALID_DECIDED_AT`.
 - EC-8: A profile requirement uses a definition that is not in the folder → that requirement is `UNKNOWN` with `UNSUPPORTED_DEFINITION` (off-core), and `record.definitions` lists the definition as `unsupported`.
