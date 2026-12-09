@@ -52,7 +52,7 @@ services:
     extra_hosts:
       - "e2e-gateway.test:host-gateway"
       - "e2e-ofc.test:host-gateway"
-    # The image has no curl: bash asks /livez over a plain TCP connection
+    # bash asks /livez over a plain TCP connection, so the check does not depend on curl in the image
     healthcheck:
       test:
         - CMD
