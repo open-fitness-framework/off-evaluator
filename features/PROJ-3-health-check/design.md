@@ -80,3 +80,13 @@ Yes: three HTTP endpoints of `ova serve`.
 - **Decision:** token file read once at start | **Alternative:** read on every request | **Trade-off:** a new token needs a restart, but no file access per request and one clear warning at start (2026-12-09)
 - **Decision:** results shared for 2 seconds | **Alternative:** no cache, only one check in flight | **Trade-off:** a state change shows up to 2 seconds later, but a burst of probes costs one check per component (2026-12-09)
 - **Decision:** E2E stops PostgreSQL with `docker compose` from the test | **Alternative:** a second compose project without a database | **Trade-off:** depends on the project name `factory-test` of factory-pipelines v0.4.0 (overridable with `E2E_COMPOSE_PROJECT`), but tests the real image and database (2026-12-09)
+
+## Implementation
+
+- **Core:** `SchemaVersion` holds the newest shipped migration (`2`) and checks Flyway's history table with one query (a missing table counts as not applied); a unit test compares the constant with the files in `db/migration`. `FetchLocation.readyz()` builds `<base>readyz` and keeps the path prefix.
+- **Server, package `health`:** `DatabaseComponent`, `GatewayJwksComponent`, `OfcComponent` and `HealthChecks` as planned. A check that has been cut off and still hangs is reported as `timeout` again until it ends; a check that throws is `down` with `check failed` (never the exception's message).
+- **Server, HTTP:** `HealthApi` serves `/livez`, `/readyz` and `/health`; `/health` answers the new problem `HEALTH_TOKEN_REFUSED` (401, `WWW-Authenticate: Bearer`) for every missing, malformed or wrong token. The scheme `Bearer` is accepted in any case. `/health`, its schema and the problem are in the OpenAPI document.
+- **`ova serve`:** builds `db` always, `gateway-jwks` only with a gateway and `ofc` only with `OVA_OFC_BASE_URL`; `HEALTH_TOKEN` stops it with exit code 2.
+- **E2E:** `HealthE2eTest` and the OFC stand-in `E2eOfc` (port 18444). The token is the test value in `deploy/test-secrets/health-token`; `commit` and `version` are compared with the labels of the image under test (`IMAGE`) and, in GitHub Actions, with `GITHUB_SHA`.
+- **Compose:** besides the OFC settings, `ova` got a healthcheck on `/livez`. The image has no `curl`, so the check uses bash's `/dev/tcp`.
+- **Deviation:** none from the plan.
