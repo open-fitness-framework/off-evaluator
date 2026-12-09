@@ -233,6 +233,10 @@ public final class ByteBudget {
     Lease oldest = null;
     for (Lease lease : leases) {
       if (lease.failed) {
+        if (lease.held > 0) {
+          // its evaluation ends and gives the bytes back
+          return;
+        }
         continue;
       }
       if (lease.held > 0) {
