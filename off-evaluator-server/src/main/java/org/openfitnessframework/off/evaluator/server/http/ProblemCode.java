@@ -10,6 +10,8 @@ import java.util.Locale;
 public enum ProblemCode {
   /** 401: the token is missing or refused. */
   AUTHENTICATION_FAILED,
+  /** 401: {@code /health} without the health token, or with another one. */
+  HEALTH_TOKEN_REFUSED,
   /** 503: no gateway is configured. */
   GATEWAY_NOT_CONFIGURED,
   /** 503: no gateway JWKS younger than the maximum age. */

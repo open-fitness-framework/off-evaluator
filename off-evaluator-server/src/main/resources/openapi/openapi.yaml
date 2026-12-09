@@ -35,8 +35,9 @@ paths:
       operationId: getReadyz
       summary: Report whether the OVA can serve requests
       description: >-
-        Answers 200 when every critical dependency answers (the policy store database), 503
-        otherwise. No details about components or errors.
+        Answers 200 when every critical component is up (`db`: the policy store database answers
+        within its time limit and the newest migration of this version is applied), 503 otherwise,
+        within 5 seconds. No details about components or errors.
       tags: [Operations]
       security: []
       responses:
@@ -52,6 +53,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProbeStatus"
+  /health:
+    get:
+      operationId: getHealth
+      summary: Report the state of every component
+      description: >-
+        For operators and the combined deployment. Needs the health token of this OVA (the content
+        of the file named by `HEALTH_TOKEN_FILE`) as `Authorization: Bearer <token>`. Lists one
+        entry per configured component: `db` (critical), `gateway-jwks` (only with a gateway) and
+        `ofc` (only with an OFC). A component that does not answer within 3 seconds is `down` with
+        `error: "timeout"`; results may be up to 2 seconds old.
+      tags: [Operations]
+      security:
+        - healthToken: []
+      responses:
+        "200":
+          description: Every critical component is up (`status` is `up` or `degraded`).
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "401":
+          $ref: "#/components/responses/HealthTokenRefused"
+        "503":
+          description: A critical component is down (`status` is `down`).
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
   /openapi.json:
     get:
       operationId: getOpenApiDocument
@@ -393,9 +428,15 @@ components:
         A token of the OFF gateway (ES256 or RS256), with `iss`, `aud`, `exp`, `sub`, the
         organisation claim (`org` by default) and optionally the role claim (`roles` by default)
         holding `ova:evaluate` and/or `ova:policy-admin`.
+    healthToken:
+      type: http
+      scheme: bearer
+      description: >-
+        The health token of this OVA, the content of the file named by `HEALTH_TOKEN_FILE`. Only
+        for `/health`.
   headers:
     NoStore:
-      description: Every signed-in answer, errors included, is `no-store`.
+      description: Every signed-in and health answer, errors included, is `no-store`.
       schema:
         type: string
         const: no-store
@@ -450,6 +491,19 @@ components:
       headers:
         Cache-Control:
           $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    HealthTokenRefused:
+      description: >-
+        HEALTH_TOKEN_REFUSED, the same whether the header is missing or the token is wrong, and
+        always when this OVA has no usable health token.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        WWW-Authenticate:
+          $ref: "#/components/headers/WwwAuthenticate"
       content:
         application/problem+json:
           schema:
@@ -558,6 +612,63 @@ components:
           type: string
           enum: [up, down]
           description: "`up` with HTTP 200, `down` with HTTP 503."
+    Health:
+      type: object
+      required: [status, version, commit, checks]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [up, degraded, down]
+          description: >-
+            `down` (HTTP 503) if a critical component is down, `degraded` (HTTP 200) if only
+            components that are not critical are down, otherwise `up`.
+        version:
+          type: string
+          description: The version the image was built with (`APP_VERSION`); `unknown` outside the image.
+        commit:
+          type: string
+          description: The commit the image was built from (`GIT_COMMIT`); `unknown` outside the image.
+        checks:
+          type: object
+          description: One entry per configured component, by name.
+          propertyNames:
+            enum: [db, gateway-jwks, ofc]
+          additionalProperties:
+            $ref: "#/components/schemas/HealthCheck"
+    HealthCheck:
+      type: object
+      required: [status, critical]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [up, down]
+        critical:
+          type: boolean
+          description: A critical component that is down makes the OVA not ready.
+        latencyMs:
+          type: integer
+          minimum: 0
+          description: Only when `up`, how long the check took.
+        error:
+          type: string
+          description: >-
+            Only when `down`, a short fixed text such as `timeout`, `connection failed`,
+            `migration pending`, `no current copy` or `status 503`.
+      oneOf:
+        - properties:
+            status:
+              const: up
+          required: [latencyMs]
+          not:
+            required: [error]
+        - properties:
+            status:
+              const: down
+          required: [error]
+          not:
+            required: [latencyMs]
     Caller:
       type: object
       required: [sub, organisation, roles]
@@ -799,6 +910,7 @@ components:
         code in kebab case.
       enum:
         - AUTHENTICATION_FAILED
+        - HEALTH_TOKEN_REFUSED
         - GATEWAY_NOT_CONFIGURED
         - GATEWAY_JWKS_UNAVAILABLE
         - ROLE_MISSING

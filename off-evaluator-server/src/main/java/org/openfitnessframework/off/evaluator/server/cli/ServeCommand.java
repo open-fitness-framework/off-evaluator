@@ -2,6 +2,8 @@ package org.openfitnessframework.off.evaluator.server.cli;
 
 import io.javalin.Javalin;
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -10,6 +12,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
+import org.openfitnessframework.off.evaluator.fetch.FetchLocation;
 import org.openfitnessframework.off.evaluator.fetch.FetchRules;
 import org.openfitnessframework.off.evaluator.fetch.Fetcher;
 import org.openfitnessframework.off.evaluator.fetch.HostResolver;
@@ -21,11 +24,19 @@ import org.openfitnessframework.off.evaluator.server.config.ConfigurationExcepti
 import org.openfitnessframework.off.evaluator.server.config.DatabaseConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.FetchConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.GatewayConfiguration;
+import org.openfitnessframework.off.evaluator.server.config.HealthConfiguration;
+import org.openfitnessframework.off.evaluator.server.config.HealthSettings;
 import org.openfitnessframework.off.evaluator.server.config.ResolveConfiguration;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewayKeys;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewaySettings;
 import org.openfitnessframework.off.evaluator.server.gateway.TokenVerifier;
+import org.openfitnessframework.off.evaluator.server.health.DatabaseComponent;
+import org.openfitnessframework.off.evaluator.server.health.GatewayJwksComponent;
+import org.openfitnessframework.off.evaluator.server.health.HealthChecks;
+import org.openfitnessframework.off.evaluator.server.health.HealthComponent;
+import org.openfitnessframework.off.evaluator.server.health.OfcComponent;
 import org.openfitnessframework.off.evaluator.server.http.DatabaseReadiness;
+import org.openfitnessframework.off.evaluator.server.http.HealthApi;
 import org.openfitnessframework.off.evaluator.server.http.OpenApiDocument;
 import org.openfitnessframework.off.evaluator.server.http.OvaServer;
 import org.openfitnessframework.off.evaluator.server.http.ProblemCatalogue;
@@ -43,7 +54,8 @@ import picocli.CommandLine.Option;
       "Reads OVA_DATABASE_URL, OVA_DATABASE_USER and OVA_DATABASE_PASSWORD_FILE;"
           + " for sign-in OVA_GATEWAY_ISSUER, OVA_GATEWAY_AUDIENCE and OVA_GATEWAY_JWKS_URL"
           + " (all or none), the other OVA_GATEWAY_* and OVA_FETCH_* settings,"
-          + " OVA_OFC_BASE_URL and OVA_RESOLVE_DEADLINE.",
+          + " OVA_OFC_BASE_URL and OVA_RESOLVE_DEADLINE;"
+          + " for /health HEALTH_TOKEN_FILE (HEALTH_TOKEN is refused).",
       "Example: ova serve --port 8080"
     },
     exitCodeListHeading = "%nExit codes:%n",
@@ -60,6 +72,7 @@ final class ServeCommand implements Callable<Integer> {
   private volatile @Nullable Javalin server;
   private volatile @Nullable DatabaseReadiness readiness;
   private volatile @Nullable GatewayKeys gatewayKeys;
+  private volatile @Nullable HealthChecks health;
   private volatile @Nullable Resolver resolver;
 
   @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
@@ -86,7 +99,11 @@ final class ServeCommand implements Callable<Integer> {
     FetchRules fetchRules;
     Optional<GatewaySettings> gateway;
     ResolverSettings resolverSettings;
+    HealthSettings healthSettings;
     try {
+      healthSettings =
+          HealthConfiguration.fromEnvironment(
+              environment, warning -> commandLine.getErr().println("ova serve: " + warning));
       database = DatabaseConfiguration.fromEnvironment(environment);
       fetchRules = FetchConfiguration.fromEnvironment(environment);
       gateway = GatewayConfiguration.fromEnvironment(environment, fetchRules);
@@ -108,29 +125,41 @@ final class ServeCommand implements Callable<Integer> {
             clock);
     GatewayKeys keys = null;
     TokenVerifier verifier = null;
+    List<HealthComponent> components = new ArrayList<>();
+    components.add(new DatabaseComponent(pool.dataSource()));
     if (gateway.isPresent()) {
       GatewaySettings settings = gateway.get();
       keys =
           new GatewayKeys(
               settings.jwksUrl(), settings.jwksMaxAge(), new Fetcher(fetchRules), clock);
       verifier = new TokenVerifier(settings, keys, clock);
+      components.add(new GatewayJwksComponent(keys::hasUsableCopy));
     }
+    FetchLocation ofc = resolverSettings.ofc();
+    if (ofc != null) {
+      components.add(
+          new OfcComponent(ofc, fetchRules, HostResolver.SYSTEM, resolverSettings.fetchTimeout()));
+    }
+    HealthChecks checks = new HealthChecks(components);
+    ProblemCatalogue catalogue = ProblemCatalogue.load();
     Javalin app;
     try {
       app =
           OvaServer.create(
                   port,
-                  pool,
+                  new HealthApi(checks::ready, checks::report, healthSettings, catalogue),
                   OpenApiDocument.loadAsJson(),
-                  new SignedInApi(verifier, store, ProblemCatalogue.load()))
+                  new SignedInApi(verifier, store, catalogue))
               .start();
     } catch (RuntimeException e) {
+      checks.close();
       pool.close();
       commandLine.getErr().println("ova serve: could not start on port " + port);
       return Ova.FAILED;
     }
     server = app;
     readiness = pool;
+    health = checks;
     if (keys != null) {
       // the first fetch runs in the background; the start never waits for it
       keys.start();
@@ -169,6 +198,10 @@ final class ServeCommand implements Callable<Integer> {
     GatewayKeys keys = gatewayKeys;
     if (keys != null) {
       keys.close();
+    }
+    HealthChecks checks = health;
+    if (checks != null) {
+      checks.close();
     }
     DatabaseReadiness pool = readiness;
     if (pool != null) {

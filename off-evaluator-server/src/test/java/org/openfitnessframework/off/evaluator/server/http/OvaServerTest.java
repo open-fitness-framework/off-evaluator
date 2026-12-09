@@ -96,6 +96,7 @@ class OvaServerTest {
           .containsExactlyInAnyOrder(
               "/livez",
               "/readyz",
+              "/health",
               "/openapi.json",
               "/v1/caller",
               "/v1/policies",

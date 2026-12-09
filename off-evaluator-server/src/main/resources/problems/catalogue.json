@@ -8,6 +8,12 @@
       "detail": "Sign in through the OFF gateway and send its current token as Authorization: Bearer <token>."
     },
     {
+      "code": "HEALTH_TOKEN_REFUSED",
+      "status": 401,
+      "title": "Health token refused",
+      "detail": "Send the health token of this OVA as Authorization: Bearer <token>."
+    },
+    {
       "code": "GATEWAY_NOT_CONFIGURED",
       "status": 503,
       "title": "Sign-in is not configured",

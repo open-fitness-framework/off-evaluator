@@ -47,6 +47,15 @@ class FetchLocationTest {
   }
 
   @Test
+  void buildsTheOfcReadinessAddressUnderTheBase() {
+    // PROJ-3 AC-8: <OVA_OFC_BASE_URL>readyz, keeping the path prefix
+    assertThat(FetchLocation.base("https://gateway.example/ofc/", RULES).readyz().uri().toString())
+        .isEqualTo("https://gateway.example/ofc/readyz");
+    assertThat(FetchLocation.base("http://internal.test:8080/", RULES).readyz().uri().toString())
+        .isEqualTo("http://internal.test:8080/readyz");
+  }
+
+  @Test
   void buildsArtifactAddressesUnderTheBase() {
     FetchLocation artifact =
         FetchLocation.base("https://gateway.example/ofc/", RULES).artifact(HEX);
