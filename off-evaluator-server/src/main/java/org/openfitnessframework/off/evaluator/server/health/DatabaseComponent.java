@@ -53,31 +53,37 @@ public final class DatabaseComponent implements HealthComponent {
       return SchemaVersion.newestApplied(connection, QUERY_TIMEOUT_SECONDS)
           ? Outcome.UP
           : Outcome.down("migration pending");
-    } catch (SQLTimeoutException e) {
-      return Outcome.down(Outcome.TIMEOUT);
-    } catch (SQLTransientConnectionException e) {
-      // the pool gave up waiting for a connection: a timeout unless a connection attempt failed
-      return Outcome.down(notAnswering(e) ? Outcome.TIMEOUT : "connection failed");
     } catch (SQLException e) {
       // never the message: it can name the host, the role or the database
-      return Outcome.down("connection failed");
+      return Outcome.down(notAnswering(e) ? Outcome.TIMEOUT : "connection failed");
     }
   }
 
   /**
-   * Whether the pool's wait ran out because the database does not answer (AC-9): no connection
-   * attempt has failed yet, or the last one ran into a timeout. A refused or rejected connection
-   * stays {@code connection failed}.
+   * SQLState "connection does not exist": the pool dropped a pooled connection whose validity check
+   * got no answer. A stopped database refuses the next connection attempt at once, which replaces
+   * this cause; a database that does not answer leaves it in place.
    */
-  static boolean notAnswering(SQLTransientConnectionException e) {
-    Throwable cause = e.getCause();
-    if (cause == null) {
+  private static final String CONNECTION_DOES_NOT_EXIST = "08003";
+
+  /**
+   * Whether the check failed because the database does not answer (AC-9): a query or read ran into
+   * a timeout, the pool's wait ran out before any connection attempt failed, or the last failure
+   * was a pooled connection dropped on validation. A refused or rejected connection stays {@code
+   * connection failed}.
+   */
+  static boolean notAnswering(SQLException e) {
+    if (e instanceof SQLTransientConnectionException && e.getCause() == null) {
+      // the pool gave up waiting without any failed connection attempt
       return true;
     }
     // bounded, in case of a cycle in the chain
-    Throwable t = cause;
+    Throwable t = e;
     for (int depth = 0; t != null && depth < 10; depth++, t = t.getCause()) {
       if (t instanceof SocketTimeoutException || t instanceof SQLTimeoutException) {
+        return true;
+      }
+      if (t instanceof SQLException sql && CONNECTION_DOES_NOT_EXIST.equals(sql.getSQLState())) {
         return true;
       }
     }
