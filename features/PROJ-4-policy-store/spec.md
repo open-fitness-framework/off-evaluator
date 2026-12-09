@@ -34,10 +34,10 @@
 
 ### Adding a version
 - [ ] AC-1: Given an organisation without versions, when the bytes of the specification's example policy (Appendix A.3) are added for it as `published` by `sub` S, then the store holds exactly those bytes under the organisation, the policy `id` and the SHA-256 digest of the bytes (Section 4.3: a byte digest, not a JCS digest), and one change record with action `published`, `sub` S and the time from the OVA's clock.
-- [ ] AC-2: Given a stored version, when the identical bytes are added again for the same organisation (by any `sub`), then nothing is added, the existing version is returned as already stored, and no change record is written.
+- [ ] AC-2: Given a stored version that is not retired, when the identical bytes are added again for the same organisation (by any `sub`), then nothing is added, the existing version is returned as already stored, and no change record is written.
 - [ ] AC-3: Given version `"3"` of policy P is stored for an organisation, when other bytes with policy `id` P and `version` `"3"` are added for it (including a pretty-printed copy of the same JSON), then the addition is refused as a version conflict that names the stored digest, and nothing is written.
 - [ ] AC-4: Given bytes that off-core 0.2.0 does not accept as a `TrustPolicy` (e.g. invalid JSON, a duplicate member, a missing `trustedIssuers`, an unknown member, a key with `algorithm` `RS256`, an issuer without `allowedDefinitions`), when they are added, then the addition is refused with all violations at once, each with its JSON pointer and off-core's code, and nothing is written.
-- [ ] AC-5: Given a policy that declares an extension (`requiredExtensions`) or contains an extension member (e.g. E4's `allowNoCredentialStatus`), when it is added, then it is refused with `UNSUPPORTED_EXTENSION`, and nothing is written.
+- [ ] AC-5: Given a policy that declares an extension in `requiredExtensions`, when it is added, then it is refused with `UNSUPPORTED_EXTENSION`; given a policy with an extension member but no declaration (e.g. E4's `allowNoCredentialStatus`), then it is refused with `UNDECLARED_EXTENSION`, as off-core 0.2.0 reports it. In both cases nothing is written.
 - [ ] AC-6: Given bytes longer than 16 MiB (16,777,216 bytes), when they are added, then they are refused as too large before they are read as JSON, and nothing is written.
 - [ ] AC-7: Given an organisation or a `sub` that is empty or longer than 255 characters, or a `sub` that starts with `erased:`, when a version is added with it, then the addition is refused, and nothing is written.
 - [ ] AC-8: Given a version is added as `generated` by `sub` S, then its change record has action `generated` and `sub` S; every other rule of this section applies to it unchanged.
@@ -90,8 +90,8 @@
 - EC-2: `version` values `"3"` and `"03"`, or values that differ only in case → different values; they are compared exactly.
 - EC-3: Bytes that differ from a stored version only by a trailing line break → a different digest; with the same `version` it is a version conflict (AC-3).
 - EC-4: A policy whose `id` changes between two uploads → two different policies, listed separately.
-- EC-5: Every version of an organisation is retired → its authorized set is empty; an evaluation then ends with `POLICY_UNAVAILABLE` (PROJ-7).
-- EC-6: An evaluation that already read the authorized set when a version is retired → it finishes with the set it read; every evaluation that starts later sees the retirement.
+- EC-5: Every version of an organisation is retired → its authorized set is empty (AC-15). What an evaluation does with an empty set is PROJ-7's (`POLICY_UNAVAILABLE`).
+- EC-6: An authorized set read before a retirement → the retirement does not change the set already returned; every read that starts afterwards no longer contains the version (AC-19).
 - EC-7: The database is unavailable while adding, retiring or reading → a clear "store unavailable" error, nothing half-written: a version is never stored without its change record.
 - EC-8: `ova pseudonymise` runs twice for the same `sub` → the second run finds nothing (AC-29).
 - EC-9: `sub` values that differ only in case → different `sub`s; they are compared exactly.
