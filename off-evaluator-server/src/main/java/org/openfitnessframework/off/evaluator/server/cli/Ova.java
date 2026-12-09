@@ -1,6 +1,7 @@
 package org.openfitnessframework.off.evaluator.server.cli;
 
 import java.util.Map;
+import java.util.UUID;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 
@@ -10,7 +11,7 @@ import picocli.CommandLine.Command;
     mixinStandardHelpOptions = true,
     versionProvider = Ova.Version.class,
     description = "OFF Evaluator: keep trust policies and produce fitness decisions.",
-    subcommands = {ServeCommand.class, MigrateCommand.class},
+    subcommands = {ServeCommand.class, MigrateCommand.class, PseudonymiseCommand.class},
     exitCodeListHeading = "%nExit codes:%n",
     exitCodeList = {
       "0:Success.",
@@ -64,6 +65,9 @@ public final class Ova implements Runnable {
             }
             if (type == MigrateCommand.class) {
               return type.cast(new MigrateCommand(environment));
+            }
+            if (type == PseudonymiseCommand.class) {
+              return type.cast(new PseudonymiseCommand(environment, UUID::randomUUID));
             }
             return defaults.create(type);
           }

@@ -1,4 +1,6 @@
-/** The {@code ova} command line (picocli): {@code serve} and {@code migrate}. */
+/**
+ * The {@code ova} command line (picocli): {@code serve}, {@code migrate} and {@code pseudonymise}.
+ */
 @NullMarked
 package org.openfitnessframework.off.evaluator.server.cli;
 
