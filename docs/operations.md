@@ -60,7 +60,7 @@ Endpoints: `/livez`, `/readyz` (public, no details) and `/health` (only with `Au
 
 | Dependency | Why not checked |
 |---|---|
-| configured HTTPS locations (resolvers after the OFC) | optional, any number, chosen per deployment; each is reached only when a request pins an artifact the earlier resolvers do not hold. An unreachable location excludes the report with REPORT_UNAVAILABLE or ends the evaluation with an error (Section 10.1), which the caller sees in the decision |
+| mirrors and `id` locations (`OVA_FETCH_MIRRORS`, `OVA_FETCH_ID_PREFIXES`; resolvers after the OFC, PROJ-6) | optional, any number, chosen per deployment; each is reached only when a request pins an artifact the earlier resolvers do not hold. An unreachable location excludes the report with REPORT_UNAVAILABLE or ends the evaluation with an error (Section 10.1), which the caller sees in the decision |
 | issuer JWKS URLs (policy drafts) | contacted only when an administrator builds a draft; the URLs differ per draft and are not configuration. A failure is reported to the administrator in that call |
 | the OFF gateway itself | it calls the OVA, not the other way round; the OVA only reads the gateway's JWKS (`gateway-jwks`) |
 | GHCR, Maven Central, GitHub | build and release time only; nothing at run time |
@@ -87,7 +87,7 @@ No Infisical project here: the combined deployment provides the values. The OVA 
 **Settings** (not secret, environment variables):
 - database: `OVA_DATABASE_URL` (JDBC URL without credentials, e.g. `jdbc:postgresql://db:5432/ova`), `OVA_DATABASE_USER`;
 - gateway: `OVA_GATEWAY_ISSUER`, `OVA_GATEWAY_AUDIENCE`, `OVA_GATEWAY_JWKS_URL` (all three or none; setting only some stops the start), `OVA_GATEWAY_ROLE_CLAIM` (default `roles`), `OVA_GATEWAY_ORG_CLAIM` (default `org`), `OVA_GATEWAY_EVALUATE_ROLE` (default `ova:evaluate`), `OVA_GATEWAY_POLICY_ADMIN_ROLE` (default `ova:policy-admin`), `OVA_GATEWAY_JWKS_MAX_AGE` (default `PT1H`; an ISO 8601 duration or whole seconds, greater than zero) (PROJ-5). The JWKS URL must be `https`, or `http` for a host on `OVA_FETCH_ALLOWED_HOSTS`. The OVA refreshes the JWKS every 5 minutes and once more for an unknown `kid`, at most every 30 seconds. The problem codes of the signed-in API are listed in `off-evaluator-server/src/main/resources/problems/catalogue.json`;
-- OFC and fetching: `OVA_OFC_BASE_URL`, `OVA_FETCH_ALLOWED_HOSTS` (comma-separated host names that may be fetched over `http` or at non-public addresses; it does not limit public `https` hosts), `OVA_FETCH_CA_FILE` (extra CA certificates in PEM for every `https` fetch);
+- OFC and fetching: `OVA_OFC_BASE_URL` (base URL ending in `/`; artifacts are read at `artifacts/sha256/<hex>`), `OVA_FETCH_MIRRORS` and `OVA_FETCH_ID_PREFIXES` (comma-separated base URLs and prefixes ending in `/`), `OVA_FETCH_TIMEOUT` (default `PT30S`), `OVA_FETCH_PARALLELISM` (default 64), `OVA_RESOLVE_DEADLINE` (default `PT2M`), `OVA_FETCH_CACHE_BYTES` (default 67108864) (PROJ-6), `OVA_FETCH_ALLOWED_HOSTS` (comma-separated host names that may be fetched over `http` or at non-public addresses; it does not limit public `https` hosts), `OVA_FETCH_CA_FILE` (extra CA certificates in PEM for every `https` fetch);
 - other: `OVA_PUBLIC_BASE_URL`, `OVA_LOG_LEVEL`, `OVA_METRICS_ENABLED`, `OVA_METRICS_PORT`.
 
 The features that build them fix defaults, formats and limits, and update this list.
@@ -109,7 +109,7 @@ The features that build them fix defaults, formats and limits, and update this l
 | Erasure (GDPR) | operator command that pseudonymises a person's `sub` in the change records; policy bytes and digests stay unchanged. Copies in backups disappear when the backups expire (section 3) |
 | Isolation of organisations | policies are kept apart by the `org` claim; an organisation sees and pins only its own policies |
 | Customer requirements | none known for v1. Platforms that evaluate for their own customers use one organisation per customer through the gateway |
-| Untrusted input (Section 13) | every fetch through one fetcher: HTTPS only, except `http` for hosts on the allowlist (inside the deployment), no redirects except the OFC's same-origin `308`, size and time limits, extra CA file; off-core's limits on top |
+| Untrusted input (Section 13) | every fetch through one fetcher: HTTPS only, except `http` for hosts on the allowlist (inside the deployment), no redirects, size and time limits, extra CA file; off-core's limits on top |
 | Resources | 1 GB memory limit and 1 vCPU per instance, idle RSS at most 256 MB, artifact bytes in flight bounded so the limit holds (section 2); the combined deployment sets the limits |
 | Logs and personal data | no tokens, request bodies, report or policy content, key material, URL query strings or claim values other than `sub` in logs; no organisation or `sub` as a metric label (section 5) |
 | Route to the OFC | open in the PRD and decided with the combined deployment (directly inside the deployment or through the gateway). The OVA supports both: `OVA_OFC_BASE_URL`, `OVA_FETCH_CA_FILE` and `OVA_FETCH_ALLOWED_HOSTS` (section 6) |
