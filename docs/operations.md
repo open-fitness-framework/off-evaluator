@@ -10,7 +10,7 @@
 
 | Environment | Host | Domain | Port (127.0.0.1) | Trigger | Data |
 |---|---|---|---|---|---|
-| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`; issuer and gateway keys generated at test time (the E2E run serves the gateway JWKS from the runner host as `http://e2e-gateway.test:18443/jwks.json`); later the OFC example environment with the specification's examples |
+| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`; issuer and gateway keys generated at test time (the E2E run serves the gateway JWKS from the runner host as `http://e2e-gateway.test:18443/jwks.json` and an OFC stand-in as `http://e2e-ofc.test:18444/ofc/`, and stops the `db` service of the Compose project `factory-test` to test the health check); later the OFC example environment with the specification's examples |
 
 Staging, production, hosts, domains and ports belong to the combined OFE + OFC + OVA deployment. `environments` in `.factory/delivery.json` keeps only `test`.
 
@@ -49,6 +49,11 @@ Server provisioning: none in this project (no hosts of its own; `provisioning` i
 ## 4. Health
 
 Endpoints: `/livez`, `/readyz` (public, no details) and `/health` (only with `Authorization: Bearer <token>`, where the token is the content of the file named by `HEALTH_TOKEN_FILE`; a `HEALTH_TOKEN` environment variable stops the start).
+
+- `/readyz` asks the critical components only (`db`); `/health` asks every configured one and answers `status` (`up`, `degraded` with HTTP 200, `down` with HTTP 503), `version` and `commit` (the image's `APP_VERSION` and `GIT_COMMIT`) and `checks` (per component `status`, `critical` and `latencyMs` or `error`). The format is in the OpenAPI document.
+- Each check is cut off after 3 seconds (`error: "timeout"`); the components are checked side by side, so every probe answers within 5 seconds. Per component at most one check runs at a time, and a result is shared for 2 seconds.
+- `HEALTH_TOKEN_FILE` is read once at start: a new token needs a restart. Missing, unreadable or empty → a warning at start and `/health` answers 401 (`HEALTH_TOKEN_REFUSED`) to everyone; the OVA still starts.
+- The `ofc` check uses the fetch settings of section 6 (`OVA_FETCH_ALLOWED_HOSTS`, `OVA_FETCH_CA_FILE`, `OVA_FETCH_TIMEOUT` up to 3 seconds); only exactly 200 counts as up, redirects are not followed.
 
 | Component | Critical | What is checked |
 |---|---|---|
