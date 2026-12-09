@@ -2,7 +2,7 @@
 
 > Central overview. `/init` created the feature map, `/write-spec` writes the specs, the factory maintains the status.
 
-Next free ID: PROJ-15
+Next free ID: PROJ-16
 
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
@@ -14,22 +14,23 @@ Next free ID: PROJ-15
 | PROJ-6 | Resolvers and retrieval controls: supplied files, policy store (policies only), OFC and mirrors by digest (`artifacts/sha256/…`), `id` locations under configured prefixes, no redirects, through the Section 13 fetcher of PROJ-5, `410` noted, resolution record, limits and deadline, bounded cache by digest | Product | Done | [PROJ-6-resolvers](PROJ-6-resolvers/) |
 | PROJ-7 | Evaluation of supplied requests: supported definitions per deployment from `OVA_DEFINITIONS_DIR` (built-in §7.3 plug-in, all others generic only), public `GET /v1/definitions/supported`, `POST /v1/evaluations` (raw request or multipart with files) with decision, pinned request and evaluation record, decision `id`, `decidedAt` and `evaluator.id`, body limit and in-flight byte budget | Product | Planned | [PROJ-7-evaluation](PROJ-7-evaluation/) |
 | PROJ-8 | Policy drafts from issuer keys: stateless `POST /v1/policies/drafts` for policy administrators, keys per issuer from a JWKS URL, the OFC issuer directory (issuer URI, never `jwksUrl`) or a base version, EC P-256 keys only with notes for the rest, `allowedDefinitions` chosen by an administrator, failure with every issue listed, diff against the base | Product | Planned | [PROJ-8-policy-drafts](PROJ-8-policy-drafts/) |
-| PROJ-9 | CLI and conformance adapter: `ova evaluate` from files without a database, `ova policy` (import, validate, diff, publish), adapter for off-conformance protocol v1 class `core-evaluator` | Product | Roadmap | |
+| PROJ-9 | CLI evaluation and conformance adapter: `ova evaluate` from files without a database or network (policies as files, `--json`, opt-in `--fail-unless-fit`), a runnable adapter JAR for off-conformance protocol v1 class `core-evaluator`, and a CI workflow running off-conformance 0.3.0.dev1 | Product | Planned | [PROJ-9-cli-evaluation-conformance](PROJ-9-cli-evaluation-conformance/) |
 | PROJ-10 | Release through the factory-pipelines release component: image (amd64, arm64) and runnable JAR with `SHA256SUMS`, approval on `release`, publish rehearsal on `v0.1.0-rc.1` | Product | Roadmap | |
 | PROJ-11 | Request building through OFC discovery: profile by id + digest or purpose (`PROFILE_AMBIGUOUS`, `PROFILE_NOT_FOUND`), all reports by asset with `withdrawn=include`, pinning, stated discovery scope in `limitations`, `POST /v1/evaluations:build`, `ova build-and-evaluate` | Product | Roadmap | |
 | PROJ-12 | Open trust: `trust: "open"` in request building, a policy generated from the OFC issuer directory, stored as generated and pinned, stated in `limitations` | Product | Roadmap | |
 | PROJ-13 | Application observability: JSON logs with request ids and an event catalogue in resources, Prometheus metrics on a management port | Product | Roadmap | |
 | PROJ-14 | Specification examples end to end against the OFC example environment: the six documented requests from supplied and built requests, with the examples' definitions in `OVA_DEFINITIONS_DIR`, the clinical-trial guide as UNSUPPORTED_EXTENSION | Product | Roadmap | |
+| PROJ-15 | Policy CLI: `ova policy` (import, validate, diff, publish) for policy administrators, split off from PROJ-9 | Product | Roadmap | |
 
 **Build order:**
 ```
 P0: PROJ-1 → PROJ-2 → PROJ-4 → PROJ-5 → PROJ-6 → PROJ-7
-P1: PROJ-3 (after PROJ-6) ∥ PROJ-8 (after PROJ-5 to PROJ-7) → PROJ-9 (after PROJ-7, PROJ-8) → PROJ-10 (after PROJ-3, PROJ-9)
-P2: PROJ-11 (after PROJ-7, PROJ-9 and the off-core release with off-core PROJ-18) → PROJ-12 (after PROJ-8, PROJ-11) ∥ PROJ-13 (after PROJ-7) → PROJ-14 (after PROJ-11)
+P1: PROJ-3 (after PROJ-6) ∥ PROJ-8 (after PROJ-5 to PROJ-7) → PROJ-9 (after PROJ-7) → PROJ-10 (after PROJ-3, PROJ-9)
+P2: PROJ-15 (after PROJ-8) ∥ PROJ-11 (after PROJ-7, PROJ-9 and the off-core release with off-core PROJ-18) → PROJ-12 (after PROJ-8, PROJ-11) ∥ PROJ-13 (after PROJ-7) → PROJ-14 (after PROJ-11)
 Product features start as soon as PROJ-2 is done and off-core 0.2.0 is on Maven Central.
 ```
 
-Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4, 5 · PROJ-7 ← 2, 4, 5, 6 · PROJ-8 ← 2, 4, 5, 6, 7 · PROJ-9 ← 7, 8 · PROJ-10 ← 3, 9 · PROJ-11 ← 6, 7, 9, off-core PROJ-18 released · PROJ-12 ← 8, 11 · PROJ-13 ← 5, 7 · PROJ-14 ← 7, 11
+Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4, 5 · PROJ-7 ← 2, 4, 5, 6 · PROJ-8 ← 2, 4, 5, 6, 7 · PROJ-9 ← 2, 6, 7 · PROJ-10 ← 3, 9 · PROJ-11 ← 6, 7, 9, off-core PROJ-18 released · PROJ-12 ← 8, 11 · PROJ-13 ← 5, 7 · PROJ-14 ← 7, 11 · PROJ-15 ← 4, 5, 8
 
 PROJ-10 (release) is specified as soon as PROJ-9 is, so that the release path is tested long before the first real tag.
 
