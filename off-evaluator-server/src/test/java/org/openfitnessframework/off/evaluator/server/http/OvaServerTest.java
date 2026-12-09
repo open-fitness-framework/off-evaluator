@@ -100,6 +100,7 @@ class OvaServerTest {
               "/openapi.json",
               "/v1/caller",
               "/v1/policies",
+              "/v1/policies/drafts",
               "/v1/policies/versions",
               "/v1/policies/sha256/{hex}",
               "/v1/policies/sha256/{hex}/content",
