@@ -66,7 +66,7 @@ Endpoints: `/livez`, `/readyz` (public, no details) and `/health` (only with `Au
 | Dependency | Why not checked |
 |---|---|
 | mirrors and `id` locations (`OVA_FETCH_MIRRORS`, `OVA_FETCH_ID_PREFIXES`; resolvers after the OFC, PROJ-6) | optional, any number, chosen per deployment; each is reached only when a request pins an artifact the earlier resolvers do not hold. An unreachable location excludes the report with REPORT_UNAVAILABLE or ends the evaluation with an error (Section 10.1), which the caller sees in the decision |
-| issuer JWKS URLs (policy drafts) | contacted only when an administrator builds a draft; the URLs differ per draft and are not configuration. A failure is reported to the administrator in that call |
+| issuer JWKS URLs and the OFC issuer directory (policy drafts, PROJ-8) | contacted only when an administrator builds a draft (`POST /v1/policies/drafts`): the directory at `<OVA_OFC_BASE_URL>v1/issuers?issuer=<uri>`, issuer JWKS at the URL the administrator names or the issuer URI. The URLs differ per draft and are not configuration. Every fetch goes through the one fetcher (`OVA_FETCH_ALLOWED_HOSTS`, `OVA_FETCH_CA_FILE`, no redirects) with 256 KiB and 5 s each, at most 8 at a time and 30 s per call, and nothing is cached. A failure is reported to the administrator in that call (`422 DRAFT_FAILED`) |
 | the OFF gateway itself | it calls the OVA, not the other way round; the OVA only reads the gateway's JWKS (`gateway-jwks`) |
 | GHCR, Maven Central, GitHub | build and release time only; nothing at run time |
 
