@@ -22,6 +22,7 @@ import org.openfitnessframework.off.evaluator.fetch.FetchLocation;
 import org.openfitnessframework.off.evaluator.fetch.FetchRules;
 import org.openfitnessframework.off.evaluator.fetch.Fetcher;
 import org.openfitnessframework.off.evaluator.fetch.HostResolver;
+import org.openfitnessframework.off.evaluator.policy.PolicyDrafts;
 import org.openfitnessframework.off.evaluator.policy.PolicyStore;
 import org.openfitnessframework.off.evaluator.resolve.Resolver;
 import org.openfitnessframework.off.evaluator.resolve.ResolverSettings;
@@ -43,6 +44,7 @@ import org.openfitnessframework.off.evaluator.server.health.HealthChecks;
 import org.openfitnessframework.off.evaluator.server.health.HealthComponent;
 import org.openfitnessframework.off.evaluator.server.health.OfcComponent;
 import org.openfitnessframework.off.evaluator.server.http.DatabaseReadiness;
+import org.openfitnessframework.off.evaluator.server.http.DraftApi;
 import org.openfitnessframework.off.evaluator.server.http.EvaluationApi;
 import org.openfitnessframework.off.evaluator.server.http.HealthApi;
 import org.openfitnessframework.off.evaluator.server.http.OpenApiDocument;
@@ -190,7 +192,18 @@ final class ServeCommand implements Callable<Integer> {
                   port,
                   new HealthApi(checks::ready, checks::report, healthSettings, catalogue),
                   OpenApiDocument.loadAsJson(),
-                  new SignedInApi(verifier, store, catalogue, evaluationApi))
+                  new SignedInApi(
+                      verifier,
+                      store,
+                      catalogue,
+                      evaluationApi,
+                      new DraftApi(
+                          new PolicyDrafts(
+                              PolicyDrafts.Store.of(store),
+                              fetchRules,
+                              HostResolver.SYSTEM,
+                              resolverSettings.ofc(),
+                              definitions))))
               .start();
     } catch (RuntimeException e) {
       checks.close();

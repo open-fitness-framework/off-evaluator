@@ -201,6 +201,87 @@ paths:
           $ref: "#/components/responses/PolicyInvalid"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /v1/policies/drafts:
+    post:
+      operationId: draftPolicy
+      summary: Build a draft of the next trust policy version from issuer keys
+      description: >-
+        Builds the next version of your organisation's trust policy from the issuers you pick and
+        the definitions you allow them: each issuer's keys come from a JWKS URL (`from: jwks`, by
+        default the issuer URI), from the OFC issuer directory (`from: ofc`: the OVA asks
+        `<OVA_OFC_BASE_URL>v1/issuers?issuer=<uri>` and, if the issuer is listed, fetches the JWKS at
+        the issuer URI; the directory's `jwksUrl` is never followed) or exactly as pinned in the
+        base version (`from: base`). Only public EC P-256 keys with an `https` `kid`, used as
+        `ES256`, are taken; every other key is left out with a note. An issuer of the base that the
+        request does not list is not in the draft. Nothing is stored: a draft is not trusted until an
+        administrator publishes it unchanged with `POST /v1/policies`, and fetching or listing a key
+        implies no trust in it. Every fetch goes through the OVA's fetcher (https, or http only for
+        hosts on `OVA_FETCH_ALLOWED_HOSTS`; no redirects; 256 KiB and 5 seconds each, at most 8 at a
+        time, 30 seconds per call), and nothing is cached. Needs `ova:policy-admin`.
+      tags: [Trust policies]
+      requestBody:
+        $ref: "#/components/requestBodies/DraftRequest"
+      responses:
+        "200":
+          description: The draft, its notes and its diff against the base. Nothing is stored.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DraftAnswer"
+        "400":
+          description: >-
+            DRAFT_REQUEST_INVALID with `violations`: every rule the request breaks, each with
+            `pointer` and `code`. Nothing is fetched.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "404":
+          description: >-
+            POLICY_NOT_FOUND: `base` is not a version of your organisation (also when another
+            organisation has one). Nothing is fetched.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          description: DRAFT_TOO_LARGE; the body is larger than 1 MiB. Nothing is fetched.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          description: >-
+            DRAFT_FAILED with `issues`: every issue of every issuer, no draft; or POLICY_INVALID
+            with every violation when off-core does not accept the assembled policy (e.g. the same
+            definition twice for one issuer).
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /v1/policies/versions:
     get:
       operationId: listPolicyVersions
@@ -582,6 +663,15 @@ components:
         application/json:
           schema:
             type: object
+    DraftRequest:
+      required: true
+      description: >-
+        The draft request, at most 1 MiB, sent as `application/json` (parameters such as
+        `charset=utf-8` allowed).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/DraftRequest"
   responses:
     BadRequest:
       description: >-
@@ -1285,6 +1375,192 @@ components:
               size:
                 type: integer
                 minimum: 0
+    DraftRequest:
+      type: object
+      description: >-
+        `id` is required without `base`. A policy-wide member (`allowedMethods`,
+        `maxAssessmentAgeSeconds`, `allowedCoverage`, `evidenceAccess`) set to a value is taken into
+        the draft, set to `null` is left out, and absent is copied from the base (or left out without
+        a base); values follow §8.2 of the specification.
+      required: [version, trustedIssuers]
+      additionalProperties: false
+      properties:
+        version:
+          type: string
+          minLength: 1
+          description: The draft's `version`.
+        id:
+          type: string
+          description: The policy `id`, an absolute URI; without it the base's `id` is used.
+        base:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: >-
+            The SHA-256 of a stored version of your organisation (also a retired one) that the
+            draft replaces.
+        trustedIssuers:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: The issuers of the draft, in this order.
+          items:
+            $ref: "#/components/schemas/DraftIssuer"
+        allowedMethods:
+          type: [array, "null"]
+          items:
+            $ref: "#/components/schemas/ArtifactRef"
+        maxAssessmentAgeSeconds:
+          type: [integer, "null"]
+        allowedCoverage:
+          type: [array, "null"]
+          items:
+            type: string
+        evidenceAccess:
+          type: [string, "null"]
+    DraftIssuer:
+      type: object
+      required: [issuer, keys, allowedDefinitions]
+      additionalProperties: false
+      properties:
+        issuer:
+          type: string
+          description: The issuer URI, absolute and `https`; kept exactly in the draft.
+        keys:
+          type: object
+          required: [from]
+          additionalProperties: false
+          description: >-
+            Where the issuer's keys come from. `jwks`: the JWKS at `url`, or at the issuer URI
+            without `url`, each without its fragment. `ofc`: the OFC issuer directory must list the
+            issuer; the JWKS is fetched at the issuer URI. `base`: the keys exactly as pinned in the
+            base, nothing is fetched. With `kids`, exactly these usable keys are taken, otherwise
+            every usable key.
+          properties:
+            from:
+              type: string
+              enum: [jwks, ofc, base]
+            kids:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items:
+                type: string
+              description: Only with `jwks` or `ofc`.
+            url:
+              type: string
+              description: >-
+                Only with `jwks`. Absolute, without user information, `https` (or `http` for a host
+                on `OVA_FETCH_ALLOWED_HOSTS`).
+        allowedDefinitions:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ArtifactRef"
+    DraftAnswer:
+      type: object
+      required: [policy, notes, diff]
+      additionalProperties: false
+      properties:
+        policy:
+          type: object
+          description: >-
+            The draft TrustPolicy (core members of §8.2 only). It is not stored and not trusted;
+            post it unchanged to `POST /v1/policies` to publish it.
+        notes:
+          type: array
+          description: >-
+            What to check before publishing, ordered by issuer in request order, then by code in the
+            order of the enum, then by key position or definition order; VERSION_IN_USE comes last.
+            No note stops a draft.
+          items:
+            $ref: "#/components/schemas/DraftNote"
+        diff:
+          description: >-
+            The diff from the base to the draft, as `POST /v1/policies/sha256/{hex}/diff` gives it;
+            `null` without a base.
+          oneOf:
+            - $ref: "#/components/schemas/PolicyDiff"
+            - type: "null"
+    DraftNote:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        issuer:
+          type: string
+          description: The issuer concerned; absent only for VERSION_IN_USE.
+        code:
+          type: string
+          description: >-
+            KEY_NOT_P256 (not a public EC key on P-256), KEY_WITHOUT_KID, KEY_KID_NOT_HTTPS (the
+            `kid` is not an absolute `https` URI), KEY_ALG_NOT_ES256, KEY_USE_NOT_SIG: a JWKS key
+            left out, for the first of these rules it breaks; KEY_NOT_SEEN_IN_OFC: a key taken for
+            a `from: ofc` issuer whose `kid` the directory has not seen in a report (not noted when
+            the directory says `kidsTruncated`); DEFINITION_NOT_SUPPORTED: an allowed definition this
+            OVA does not support (another OVA may); VERSION_IN_USE: your organisation already stores
+            a version with the draft's `id` and `version`, so publishing it answers 409.
+          enum:
+            - KEY_NOT_P256
+            - KEY_WITHOUT_KID
+            - KEY_KID_NOT_HTTPS
+            - KEY_ALG_NOT_ES256
+            - KEY_USE_NOT_SIG
+            - KEY_NOT_SEEN_IN_OFC
+            - DEFINITION_NOT_SUPPORTED
+            - VERSION_IN_USE
+        kid:
+          type: string
+          description: The key's `kid`, for a key note on a key that has one.
+        position:
+          type: integer
+          minimum: 0
+          description: The key's position in the JWKS `keys` array, for a key without a `kid`.
+        definition:
+          $ref: "#/components/schemas/ArtifactRef"
+          description: DEFINITION_NOT_SUPPORTED only.
+    DraftIssue:
+      type: object
+      required: [issuer, code]
+      additionalProperties: false
+      properties:
+        issuer:
+          type: string
+        code:
+          type: string
+          description: >-
+            JWKS_UNAVAILABLE (with `cause`), JWKS_TOO_LARGE (more than 256 KiB), JWKS_INVALID (not a
+            JSON object with a `keys` array of objects), JWKS_PRIVATE_KEY (a key has a private
+            member such as `d`; the whole JWKS is refused), NO_USABLE_KEY, KID_NOT_FOUND (a listed
+            `kid` that is not among the usable keys), DUPLICATE_KID (the draft would take this `kid`
+            more than once: twice in one JWKS, for two issuers, or once fetched and once kept from
+            the base), OFC_NOT_CONFIGURED (`from: ofc` without `OVA_OFC_BASE_URL`), OFC_UNAVAILABLE
+            (with `cause`, or without it when the answer is not the directory's JSON),
+            NOT_IN_OFC_DIRECTORY, NOT_IN_BASE (a `from: base` issuer that the base does not have).
+          enum:
+            - JWKS_UNAVAILABLE
+            - JWKS_TOO_LARGE
+            - JWKS_INVALID
+            - JWKS_PRIVATE_KEY
+            - NO_USABLE_KEY
+            - KID_NOT_FOUND
+            - DUPLICATE_KID
+            - OFC_NOT_CONFIGURED
+            - OFC_UNAVAILABLE
+            - NOT_IN_OFC_DIRECTORY
+            - NOT_IN_BASE
+        cause:
+          type: string
+          enum: [timeout, connection, refused, status]
+          description: >-
+            Why a fetch failed: `timeout` (also a fetch still open after 30 seconds), `connection`,
+            `refused` (by the fetch rules), or `status` (any answer other than 200, redirects
+            included) with `status`.
+        status:
+          type: integer
+          description: The HTTP status, when `cause` is `status`.
+        kid:
+          type: string
+          description: KID_NOT_FOUND and DUPLICATE_KID only.
     ProblemCode:
       type: string
       description: >-
@@ -1312,6 +1588,9 @@ components:
         - EVALUATED_AT_IN_FUTURE
         - DECIDED_AT_BEFORE_EVALUATED_AT
         - EVALUATION_CAPACITY
+        - DRAFT_REQUEST_INVALID
+        - DRAFT_TOO_LARGE
+        - DRAFT_FAILED
         - STORE_UNAVAILABLE
         - INTERNAL_ERROR
     Problem:
@@ -1340,6 +1619,17 @@ components:
           description: VERSION_CONFLICT only, the digest of the stored bytes.
         violations:
           type: array
-          description: POLICY_INVALID only, every violation.
+          description: >-
+            POLICY_INVALID and DRAFT_REQUEST_INVALID only, every violation. For
+            DRAFT_REQUEST_INVALID the code is one of INVALID_JSON, WRONG_TYPE, MISSING_MEMBER,
+            UNKNOWN_MEMBER, INVALID_VALUE, INVALID_URI, URL_NOT_ALLOWED, DUPLICATE_ISSUER,
+            DUPLICATE_KID, BASE_REQUIRED, URL_WITHOUT_JWKS, KIDS_WITH_BASE, or off-core's violation
+            code for a definition reference or a policy-wide value (e.g. INVALID_DIGEST,
+            EMPTY_ARRAY, INVALID_ENUM_VALUE).
           items:
             $ref: "#/components/schemas/Violation"
+        issues:
+          type: array
+          description: DRAFT_FAILED only, every issue of every issuer.
+          items:
+            $ref: "#/components/schemas/DraftIssue"

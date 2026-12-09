@@ -128,6 +128,24 @@
       "detail": "This OVA is busy with other evaluations and had no room for this one. Try again after the time in Retry-After."
     },
     {
+      "code": "DRAFT_REQUEST_INVALID",
+      "status": 400,
+      "title": "Invalid draft request",
+      "detail": "The draft request breaks the request rules; nothing was fetched. Fix every entry of violations (pointer and code) and call again."
+    },
+    {
+      "code": "DRAFT_TOO_LARGE",
+      "status": 413,
+      "title": "Draft request too large",
+      "detail": "The draft request is larger than 1 MiB. Name fewer issuers or definitions per call."
+    },
+    {
+      "code": "DRAFT_FAILED",
+      "status": 422,
+      "title": "Draft could not be built",
+      "detail": "At least one issuer could not be completed, so no draft was built and nothing was stored. Every issue is listed in issues; fix them or change the request and call again."
+    },
+    {
       "code": "STORE_UNAVAILABLE",
       "status": 503,
       "title": "Policy store unavailable",

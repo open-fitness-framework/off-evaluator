@@ -50,6 +50,12 @@ public enum ProblemCode {
   DECIDED_AT_BEFORE_EVALUATED_AT,
   /** 503: the instance has no room for another evaluation right now. */
   EVALUATION_CAPACITY,
+  /** 400: a policy draft request breaks the request rules (PROJ-8). */
+  DRAFT_REQUEST_INVALID,
+  /** 413: the draft request body is larger than 1 MiB (PROJ-8). */
+  DRAFT_TOO_LARGE,
+  /** 422: an issuer of a policy draft cannot be completed (PROJ-8). */
+  DRAFT_FAILED,
   /** 503: the policy store cannot be reached. */
   STORE_UNAVAILABLE,
   /** 500: an unexpected error. */

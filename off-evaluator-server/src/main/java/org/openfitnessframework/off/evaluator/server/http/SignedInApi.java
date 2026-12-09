@@ -58,6 +58,7 @@ public final class SignedInApi {
   private final @Nullable PolicyStore store;
   private final Responses responses;
   private final @Nullable EvaluationApi evaluation;
+  private final @Nullable DraftApi drafts;
 
   /**
    * Creates the API without evaluations: the listing is empty and {@code POST /v1/evaluations}
@@ -86,6 +87,26 @@ public final class SignedInApi {
       @Nullable PolicyStore store,
       ProblemCatalogue catalogue,
       @Nullable EvaluationApi evaluation) {
+    this(verifier, store, catalogue, evaluation, null);
+  }
+
+  /**
+   * Creates the API with policy drafts.
+   *
+   * @param verifier checks gateway tokens; {@code null} without a configured gateway, then every
+   *     signed-in endpoint answers {@code 503 GATEWAY_NOT_CONFIGURED}
+   * @param store the policy store; may be {@code null} only without a verifier
+   * @param catalogue the problem catalogue
+   * @param evaluation the evaluation endpoints (PROJ-7)
+   * @param drafts the policy drafts (PROJ-8); without them {@code POST /v1/policies/drafts} answers
+   *     {@code 500} after sign-in
+   */
+  public SignedInApi(
+      @Nullable TokenVerifier verifier,
+      @Nullable PolicyStore store,
+      ProblemCatalogue catalogue,
+      @Nullable EvaluationApi evaluation,
+      @Nullable DraftApi drafts) {
     if (verifier != null && store == null) {
       throw new IllegalArgumentException("a configured gateway needs the policy store");
     }
@@ -93,6 +114,7 @@ public final class SignedInApi {
     this.store = store;
     this.responses = new Responses(Objects.requireNonNull(catalogue, "catalogue"));
     this.evaluation = evaluation;
+    this.drafts = drafts;
   }
 
   /** A handler for a request with a valid token. */
@@ -110,6 +132,7 @@ public final class SignedInApi {
     routes.get("/v1/caller", signedIn(this::caller));
     routes.get("/v1/policies", reading(this::listPolicies));
     routes.post("/v1/policies", administering(this::publish));
+    routes.post("/v1/policies/drafts", administering(this::draft));
     routes.get("/v1/policies/versions", reading(this::listVersions));
     routes.get("/v1/policies/sha256/{hex}", reading(this::version));
     routes.get("/v1/policies/sha256/{hex}/content", reading(this::content));
@@ -137,6 +160,15 @@ public final class SignedInApi {
       return;
     }
     api.evaluate(ctx, caller, responses);
+  }
+
+  private void draft(Context ctx, Caller caller) throws IOException, InterruptedException {
+    DraftApi api = drafts;
+    if (api == null) {
+      responses.problem(ctx, ProblemCode.INTERNAL_ERROR);
+      return;
+    }
+    api.draft(ctx, caller, responses);
   }
 
   /** Answers an unexpected error of a signed-in call. */
