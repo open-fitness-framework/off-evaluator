@@ -54,7 +54,7 @@ Endpoints: `/livez`, `/readyz` (public, no details) and `/health` (only with `Au
 |---|---|---|
 | `db` | yes | connection to the policy store and the newest Flyway migration in the image applied |
 | `gateway-jwks` | no | a gateway JWKS copy younger than `OVA_GATEWAY_JWKS_MAX_AGE` is cached; only when a gateway is configured. Without it, signed-in calls get `503 GATEWAY_JWKS_UNAVAILABLE` with `Retry-After`; making it critical would take every instance out of service at once |
-| `ofc` | no | the OFC at `OVA_OFC_BASE_URL` answers; only when an OFC is configured. Without it, supplied requests still evaluate; request building and open trust answer with a clear error |
+| `ofc` | no | `<OVA_OFC_BASE_URL>readyz` answers 200 (the base URL may carry a path prefix); only when an OFC is configured. Without it, supplied requests still evaluate; request building and open trust answer with a clear error |
 
 **External dependencies without a health component** (not in `health.components`):
 

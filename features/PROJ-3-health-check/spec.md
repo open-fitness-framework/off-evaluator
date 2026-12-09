@@ -7,11 +7,11 @@
 ## Dependencies
 - PROJ-2 (CI and test environment)
 - PROJ-4 (trust policy store: brings `db` and its migrations)
-- PROJ-5 (gateway authentication: brings the gateway JWKS cache behind `gateway-jwks`)
-- PROJ-6 (resolvers: brings the OFC client behind `ofc`)
+- PROJ-5 (gateway authentication: brings the gateway JWKS cache behind `gateway-jwks` and the OVA's fetcher)
+- PROJ-6 (resolvers: brings `OVA_OFC_BASE_URL` and the fetch settings that `ofc` uses)
 
 ## Prerequisites (human)
-- [ ] List of health components in `docs/operations.md` (section "Health") confirmed: `db` (critical), `gateway-jwks` (not critical, only with a gateway), `ofc` (not critical, only with an OFC)
+- [x] List of health components in `docs/operations.md` (section "Health") confirmed: `db` (critical), `gateway-jwks` (not critical, only with a gateway), `ofc` (not critical, only with an OFC)
 
 ## User Stories
 - As the combined deployment I want to check after every deploy whether the OVA is ready and runs the right commit so that I can roll back automatically on failure.
@@ -29,7 +29,7 @@
 - [ ] AC-5: Given a critical component is down, when `/health` is requested, then `status` is `down` and the response is HTTP 503; if only a non-critical one is down, `status` is `degraded` and the response is HTTP 200.
 - [ ] AC-6: Given `db` is checked, then it passes only if `SELECT 1` succeeds within its time limit and the newest migration in the image is applied.
 - [ ] AC-7: Given a gateway is configured, then `gateway-jwks` is `up` while the gateway JWKS cache (PROJ-5) holds a copy younger than `OVA_GATEWAY_JWKS_MAX_AGE`, and `down` otherwise; it is never critical, so while it is down `/health` answers `status: degraded` with HTTP 200 and `/readyz` keeps answering 200.
-- [ ] AC-8: Given an OFC is configured, then `ofc` is `up` while the OFC at `OVA_OFC_BASE_URL` answers its `/readyz` with 200 through the OVA's fetcher (PROJ-6) within the time limit, and `down` otherwise; it is never critical.
+- [ ] AC-8: Given an OFC is configured, then `ofc` is `up` while `GET <OVA_OFC_BASE_URL>readyz` (the base URL with `readyz` appended, as for artifacts in PROJ-6, e.g. `https://gateway.example/ofc/readyz`) answers 200 within the time limit, fetched through the OVA's fetcher (PROJ-5, with the PROJ-6 fetch settings), and `down` otherwise; it is never critical.
 - [ ] AC-9: Given a component does not respond, when `/health` or `/readyz` is requested, then it counts as `down` with `error: "timeout"` after at most 3 seconds, and the endpoint answers within at most 5 seconds.
 - [ ] AC-10: Given the image was built with `GIT_COMMIT` and `APP_VERSION`, then `/health` returns exactly these values in `commit` and `version`.
 - [ ] AC-11: Given a `HEALTH_TOKEN` environment variable is set, then the OVA refuses to start with a log message saying to use `HEALTH_TOKEN_FILE`.
@@ -52,3 +52,5 @@
 ## Product Decisions
 - `/readyz` and `/livez` stay public without details, `/health` only with a token (2026-12-08).
 - PROJ-3 comes after PROJ-4 to PROJ-6, because its components only exist then; PROJ-2 brings the minimal endpoints CI needs (2026-12-08).
+- `ofc` asks `<OVA_OFC_BASE_URL>readyz`, not `/readyz` at the host's root: the base URL may carry a path prefix (PROJ-6 AC-1), and the root may belong to a gateway in front of the OFC (2026-12-09).
+- The list of health components (`db` critical; `gateway-jwks` and `ofc` not critical, each only when configured) is confirmed by the human (2026-12-09).
