@@ -75,10 +75,8 @@ public final class EvaluationApi {
     Instant decidedAt = null;
     if (!decidedAtValues.isEmpty()) {
       Validation<Instant> parsed =
-          decidedAtValues.size() == 1
-              ? Timestamps.parse(decidedAtValues.getFirst(), "")
-              : Validation.invalid(List.of());
-      if (decidedAtValues.size() != 1 || !parsed.isValid()) {
+          decidedAtValues.size() == 1 ? Timestamps.parse(decidedAtValues.getFirst(), "") : null;
+      if (parsed == null || !parsed.isValid()) {
         responses.problem(ctx, ProblemCode.INVALID_DECIDED_AT);
         return;
       }
@@ -132,7 +130,10 @@ public final class EvaluationApi {
             + " durationMs={}",
         decision.evaluationStatus().specName(),
         result == null ? "null" : result.specName(),
-        decision.errors().stream().map(DecisionError::code).collect(Collectors.joining(",")),
+        decision.errors().stream()
+            .map(DecisionError::code)
+            .distinct()
+            .collect(Collectors.joining(",")),
         decided.record().reports().size(),
         decided.resolvedBytes(),
         millis);
