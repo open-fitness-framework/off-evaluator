@@ -1,0 +1,525 @@
+package org.openfitnessframework.off.evaluator.resolve;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.core.canon.Digests;
+import org.openfitnessframework.off.core.json.JsonObject;
+import org.openfitnessframework.off.core.json.JsonString;
+import org.openfitnessframework.off.core.json.JsonValue;
+import org.openfitnessframework.off.core.json.OffJson;
+import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.core.model.Digest;
+import org.openfitnessframework.off.evaluator.fetch.FetchLimits;
+import org.openfitnessframework.off.evaluator.fetch.FetchLocation;
+import org.openfitnessframework.off.evaluator.fetch.FetchResult;
+import org.openfitnessframework.off.evaluator.fetch.FetchRules;
+import org.openfitnessframework.off.evaluator.fetch.Fetcher;
+import org.openfitnessframework.off.evaluator.fetch.HostResolver;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Loads and verifies every artifact a request pins, before off-core evaluates (PROJ-6). Each
+ * distinct artifact asks the sources in a fixed order, each only if configured and eligible:
+ * supplied files, the policy store (trust policy only), the cache, the OFC, the mirrors in their
+ * order, the {@code id} location. The first source with bytes of the pinned digest within 16 MiB
+ * decides. Different artifacts are resolved side by side, at most {@link #FETCHES_PER_EVALUATION}
+ * fetches per resolution and {@code OVA_FETCH_PARALLELISM} per instance. Thread-safe; one instance
+ * per process.
+ */
+public final class Resolver {
+
+  /** Largest artifact: 16 MiB (off-core's limit per artifact). */
+  public static final int MAX_ARTIFACT_BYTES = 16 * 1024 * 1024;
+
+  /** Most bytes of all resolved artifacts of one evaluation: 256 MiB (off-core's total). */
+  public static final long MAX_TOTAL_BYTES = 256L * 1024 * 1024;
+
+  /** Most fetches at the same time for one evaluation. */
+  public static final int FETCHES_PER_EVALUATION = 16;
+
+  /** Most time to connect for one fetch. */
+  public static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+
+  /** Source name of supplied files. */
+  public static final String SUPPLIED = "supplied";
+
+  /** Source name of the policy store. */
+  public static final String POLICY_STORE = "policy-store";
+
+  /** Source name of the OFC. */
+  public static final String OFC = "ofc";
+
+  /** Prefix of the mirrors' source names: {@code mirror-1}, {@code mirror-2}, … */
+  public static final String MIRROR = "mirror-";
+
+  /** Source name of the {@code id} location. */
+  public static final String ID_LOCATION = "id-location";
+
+  /** Most bytes read from an error body (the OFC's {@code 410} problem). */
+  static final int ERROR_BODY_BYTES = 4096;
+
+  /** How often the deadline is checked against the clock while waiting. */
+  static final long POLL_MILLIS = 20;
+
+  private static final Logger LOG = LoggerFactory.getLogger(Resolver.class);
+
+  private static final String ACCEPT = "*/*";
+
+  private static final Pattern RFC_3339 =
+      Pattern.compile(
+          "\\d{4}-\\d{2}-\\d{2}[Tt]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-]\\d{2}:\\d{2})");
+
+  private final ResolverSettings settings;
+  private final FetchRules rules;
+  private final @Nullable Fetcher fetcher;
+  private final @Nullable TrustPolicySource policies;
+  private final Clock clock;
+  private final ArtifactCache cache;
+  private final Semaphore instancePermits;
+  private final long maxTotalBytes;
+
+  /**
+   * Creates the resolver.
+   *
+   * @param settings sources and limits
+   * @param rules the fetch rules (allowlist, extra CA certificates)
+   * @param hostResolver resolves host names for the fetcher
+   * @param policies the only source of trust policies; {@code null} if there is none
+   * @param clock decides the deadline
+   */
+  public Resolver(
+      ResolverSettings settings,
+      FetchRules rules,
+      HostResolver hostResolver,
+      @Nullable TrustPolicySource policies,
+      Clock clock) {
+    this(settings, rules, hostResolver, policies, clock, MAX_TOTAL_BYTES);
+  }
+
+  Resolver(
+      ResolverSettings settings,
+      FetchRules rules,
+      HostResolver hostResolver,
+      @Nullable TrustPolicySource policies,
+      Clock clock,
+      long maxTotalBytes) {
+    this.settings = Objects.requireNonNull(settings, "settings");
+    this.rules = Objects.requireNonNull(rules, "rules");
+    this.policies = policies;
+    this.clock = Objects.requireNonNull(clock, "clock");
+    this.fetcher =
+        settings.hasNetworkSources()
+            ? new Fetcher(
+                rules,
+                hostResolver,
+                new FetchLimits(
+                    MAX_ARTIFACT_BYTES, CONNECT_TIMEOUT, settings.fetchTimeout(), ERROR_BODY_BYTES))
+            : null;
+    this.cache = new ArtifactCache(settings.cacheBytes());
+    this.instancePermits = new Semaphore(settings.parallelism(), true);
+    this.maxTotalBytes = maxTotalBytes;
+  }
+
+  /**
+   * The settings.
+   *
+   * @return sources and limits
+   */
+  public ResolverSettings settings() {
+    return settings;
+  }
+
+  /**
+   * Resolves every pinned artifact.
+   *
+   * @param organisation the caller's organisation, for the trust policy; {@code null} if none
+   * @param supplied files the caller supplied, matched by the SHA-256 the OVA computes
+   * @param pinned the pinned artifacts
+   * @return the verified bytes and the record, or the limit that ended the resolution
+   * @throws RuntimeException the trust policy source's failure, e.g. the policy store is down
+   */
+  public ResolveResult resolve(
+      @Nullable String organisation, List<byte[]> supplied, PinnedArtifacts pinned) {
+    Instant deadline = clock.instant().plus(settings.deadline());
+    SuppliedFiles files = new SuppliedFiles(supplied);
+    List<Key> order = new ArrayList<>();
+    order.add(new Key(Role.PROFILE, pinned.profile()));
+    order.add(new Key(Role.TRUST_POLICY, pinned.trustPolicy()));
+    for (ArtifactRef report : pinned.reports()) {
+      order.add(new Key(Role.REPORT, report));
+    }
+    Set<Task> tasks = new LinkedHashSet<>();
+    for (Key key : order) {
+      tasks.add(key.task());
+    }
+
+    Semaphore evaluationPermits = new Semaphore(FETCHES_PER_EVALUATION, true);
+    ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    try {
+      CompletionService<Walk> completion = new ExecutorCompletionService<>(executor);
+      for (Task task : tasks) {
+        completion.submit(() -> walk(task, organisation, files, evaluationPermits));
+      }
+      Map<Task, Walk> walks = new HashMap<>();
+      Map<ArtifactRef, byte[]> resolved = new LinkedHashMap<>();
+      long total = 0;
+      while (walks.size() < tasks.size()) {
+        if (!clock.instant().isBefore(deadline)) {
+          return new ResolveResult.ResourceLimit(ResolveResult.Limit.DEADLINE);
+        }
+        Future<Walk> done = completion.poll(POLL_MILLIS, TimeUnit.MILLISECONDS);
+        if (done == null) {
+          continue;
+        }
+        Walk walk = result(done);
+        walks.put(walk.task(), walk);
+        byte[] bytes = walk.bytes();
+        if (bytes != null && resolved.putIfAbsent(walk.task().ref(), bytes) == null) {
+          total += bytes.length;
+          if (total > maxTotalBytes) {
+            return new ResolveResult.ResourceLimit(ResolveResult.Limit.TOTAL_BYTES);
+          }
+        }
+      }
+      if (!clock.instant().isBefore(deadline)) {
+        return new ResolveResult.ResourceLimit(ResolveResult.Limit.DEADLINE);
+      }
+      return completed(order, walks, files, resolved);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return new ResolveResult.ResourceLimit(ResolveResult.Limit.DEADLINE);
+    } finally {
+      // cancels open fetches; their late answers are never read
+      executor.shutdownNow();
+    }
+  }
+
+  private static Walk result(Future<Walk> done) {
+    try {
+      return done.get();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("interrupted", e);
+    } catch (ExecutionException e) {
+      if (e.getCause() instanceof RuntimeException runtime) {
+        throw runtime;
+      }
+      if (e.getCause() instanceof Error error) {
+        throw error;
+      }
+      throw new IllegalStateException("resolution failed", e.getCause());
+    }
+  }
+
+  private static ResolveResult completed(
+      List<Key> order, Map<Task, Walk> walks, SuppliedFiles files, Map<ArtifactRef, byte[]> bytes) {
+    List<RecordEntry> entries = new ArrayList<>();
+    Set<Digest> used = new HashSet<>();
+    for (Key key : order) {
+      Walk walk = Objects.requireNonNull(walks.get(key.task()));
+      entries.add(new RecordEntry(key.role(), key.ref(), walk.asked(), walk.outcome()));
+      if (walk.outcome() instanceof Outcome.Resolved r && r.source().equals(SUPPLIED)) {
+        used.add(key.ref().digest());
+      }
+    }
+    List<UnusedFile> unused = new ArrayList<>();
+    for (SuppliedFile file : files.files) {
+      if (file.oversized() || !used.contains(file.digest())) {
+        unused.add(new UnusedFile(file.digest(), file.size()));
+      }
+    }
+    return new ResolveResult.Completed(
+        new ResolutionRecord(entries, unused), new ResolvedArtifacts(bytes));
+  }
+
+  private Walk walk(
+      Task task, @Nullable String organisation, SuppliedFiles files, Semaphore evaluationPermits)
+      throws InterruptedException {
+    ArtifactRef ref = task.ref();
+    List<AskedSource> asked = new ArrayList<>();
+    if (task.trustPolicy()) {
+      if (policies != null) {
+        Optional<byte[]> stored = policies.find(organisation, ref);
+        if (stored.isPresent() && matches(ref, stored.get())) {
+          return Walk.resolved(task, asked, POLICY_STORE, false, stored.get());
+        }
+        asked.add(new AskedSource(POLICY_STORE, new Answer.NotFound()));
+      }
+      return Walk.missing(task, asked);
+    }
+
+    if (!files.files.isEmpty()) {
+      Optional<byte[]> file = files.usable(ref.digest());
+      if (file.isPresent()) {
+        return Walk.resolved(task, asked, SUPPLIED, false, file.get());
+      }
+      asked.add(
+          new AskedSource(
+              SUPPLIED,
+              files.oversized(ref.digest()) ? new Answer.TooLarge() : new Answer.NotFound()));
+    }
+
+    Optional<ArtifactCache.Hit> hit = cache.get(ref.digest());
+    if (hit.isPresent()) {
+      return Walk.resolved(task, asked, hit.get().source(), true, hit.get().bytes());
+    }
+
+    Fetcher network = fetcher;
+    if (network == null) {
+      return Walk.missing(task, asked);
+    }
+    boolean byDigest = ref.digest().algorithm().equals(Digest.SHA_256);
+    List<Source> sources = new ArrayList<>();
+    FetchLocation ofc = settings.ofc();
+    if (ofc != null && byDigest) {
+      sources.add(new Source(OFC, ofc.artifact(ref.digest().value()), true));
+    }
+    for (int i = 0; i < settings.mirrors().size() && byDigest; i++) {
+      sources.add(
+          new Source(
+              MIRROR + (i + 1), settings.mirrors().get(i).artifact(ref.digest().value()), false));
+    }
+    for (FetchLocation prefix : settings.idPrefixes()) {
+      Optional<FetchLocation> location;
+      try {
+        location = prefix.under(ref.id(), rules);
+      } catch (IllegalArgumentException e) {
+        asked.add(new AskedSource(ID_LOCATION, new Answer.Unavailable("refused")));
+        break;
+      }
+      if (location.isPresent()) {
+        sources.add(new Source(ID_LOCATION, location.get(), false));
+        break;
+      }
+    }
+
+    for (Source source : sources) {
+      if (Thread.currentThread().isInterrupted()) {
+        throw new InterruptedException("resolution cancelled");
+      }
+      Fetched fetched = fetch(network, source, ref, evaluationPermits);
+      byte[] bytes = fetched.bytes();
+      if (bytes != null) {
+        cache.put(ref.digest(), bytes, source.name());
+        return Walk.resolved(task, asked, source.name(), false, bytes);
+      }
+      asked.add(new AskedSource(source.name(), Objects.requireNonNull(fetched.answer())));
+    }
+    return Walk.missing(task, asked);
+  }
+
+  private Fetched fetch(
+      Fetcher network, Source source, ArtifactRef ref, Semaphore evaluationPermits)
+      throws InterruptedException {
+    evaluationPermits.acquire();
+    try {
+      instancePermits.acquire();
+      try {
+        long start = System.nanoTime();
+        Fetched fetched = fetched(network.get(source.location(), ACCEPT), source, ref);
+        LOG.info(
+            "fetch source={} scheme={} host={} path={} answer={} durationMs={}",
+            source.name(),
+            source.location().scheme(),
+            source.location().host(),
+            source.location().path(),
+            fetched.logText(),
+            (System.nanoTime() - start) / 1_000_000);
+        return fetched;
+      } finally {
+        instancePermits.release();
+      }
+    } finally {
+      evaluationPermits.release();
+    }
+  }
+
+  private static Fetched fetched(FetchResult result, Source source, ArtifactRef ref) {
+    return switch (result) {
+      case FetchResult.Fetched ok when ok.status() != 200 ->
+          Fetched.answer(new Answer.Unavailable("status " + ok.status()));
+      case FetchResult.Fetched ok -> {
+        byte[] body = ok.body();
+        yield matches(ref, body)
+            ? new Fetched(body, null)
+            : Fetched.answer(new Answer.OtherBytes());
+      }
+      case FetchResult.Failed failed -> Fetched.answer(answer(failed, source.ofc()));
+    };
+  }
+
+  private static Answer answer(FetchResult.Failed failed, boolean ofc) {
+    return switch (failed.failure()) {
+      case HTTP_STATUS ->
+          switch (failed.status()) {
+            case 404 -> new Answer.NotFound();
+            case 410 -> ofc ? deleted(failed.errorBody()) : new Answer.NotFound();
+            default -> new Answer.Unavailable("status " + failed.status());
+          };
+      case REDIRECT -> new Answer.Unavailable("status " + failed.status());
+      case TOO_LARGE -> new Answer.TooLarge();
+      case TIMEOUT -> new Answer.Unavailable("timeout");
+      case URL_REFUSED, ADDRESS_REFUSED -> new Answer.Unavailable("refused");
+      case UNRESOLVABLE, CONNECT_FAILED, TLS_FAILED, MALFORMED_RESPONSE ->
+          new Answer.Unavailable("connection");
+    };
+  }
+
+  /** The OFC's {@code 410}: deletion details only when both are well-formed (AC-11). */
+  static Answer.Deleted deleted(byte[] body) {
+    if (body.length == 0) {
+      return new Answer.Deleted(null, null);
+    }
+    var parsed = OffJson.parse(body);
+    if (!parsed.isValid() || !(parsed.value() instanceof JsonObject problem)) {
+      return new Answer.Deleted(null, null);
+    }
+    String deletedAt = string(problem, "deletedAt");
+    String reason = string(problem, "reason");
+    if (deletedAt == null || reason == null || !isRfc3339(deletedAt) || !isReason(reason)) {
+      return new Answer.Deleted(null, null);
+    }
+    return new Answer.Deleted(deletedAt, reason);
+  }
+
+  private static @Nullable String string(JsonObject object, String name) {
+    Optional<JsonValue> value = object.get(name);
+    return value.isPresent() && value.get() instanceof JsonString s ? s.value() : null;
+  }
+
+  static boolean isRfc3339(String value) {
+    if (!RFC_3339.matcher(value).matches()) {
+      return false;
+    }
+    try {
+      OffsetDateTime.parse(value.toUpperCase(Locale.ROOT));
+      return true;
+    } catch (DateTimeParseException e) {
+      return false;
+    }
+  }
+
+  /** 1 to 64 printable characters: no control characters, no unassigned code points. */
+  static boolean isReason(String value) {
+    int count = value.codePointCount(0, value.length());
+    return count >= 1
+        && count <= 64
+        && value
+            .codePoints()
+            .allMatch(c ->
+                !Character.isISOControl(c)
+                    && Character.isDefined(c)
+                    && Character.getType(c) != Character.SURROGATE);
+  }
+
+  private static boolean matches(ArtifactRef ref, byte[] bytes) {
+    return bytes.length <= MAX_ARTIFACT_BYTES && Digests.sha256(bytes).equals(ref.digest());
+  }
+
+  /** A pinned artifact in request order. */
+  private record Key(Role role, ArtifactRef ref) {
+    Task task() {
+      return new Task(role == Role.TRUST_POLICY, ref);
+    }
+  }
+
+  /** One walk through the sources; identical refs share it (EC-1). */
+  private record Task(boolean trustPolicy, ArtifactRef ref) {}
+
+  /** A network source for one artifact. */
+  private record Source(String name, FetchLocation location, boolean ofc) {}
+
+  /** The end of one walk. */
+  // the bytes are only passed on inside this class
+  @SuppressWarnings("ArrayRecordComponent")
+  private record Walk(
+      Task task, List<AskedSource> asked, Outcome outcome, byte @Nullable [] bytes) {
+    static Walk resolved(
+        Task task, List<AskedSource> asked, String source, boolean fromCache, byte[] bytes) {
+      return new Walk(task, List.copyOf(asked), new Outcome.Resolved(source, fromCache), bytes);
+    }
+
+    static Walk missing(Task task, List<AskedSource> asked) {
+      return new Walk(task, List.copyOf(asked), new Outcome.Missing(), null);
+    }
+  }
+
+  /** The answer of one fetch: verified bytes, or why not. */
+  // the bytes are only passed on inside this class
+  @SuppressWarnings("ArrayRecordComponent")
+  private record Fetched(byte @Nullable [] bytes, @Nullable Answer answer) {
+    static Fetched answer(Answer answer) {
+      return new Fetched(null, answer);
+    }
+
+    String logText() {
+      if (answer == null) {
+        return "resolved";
+      }
+      return answer instanceof Answer.Unavailable u
+          ? "unavailable (" + u.cause() + ")"
+          : answer.name();
+    }
+  }
+
+  /** A supplied file with its digest. */
+  // the bytes are only passed on inside this class
+  @SuppressWarnings("ArrayRecordComponent")
+  private record SuppliedFile(Digest digest, long size, byte[] bytes) {
+    boolean oversized() {
+      return size > MAX_ARTIFACT_BYTES;
+    }
+  }
+
+  /** The supplied files, by the digest the OVA computes. */
+  private static final class SuppliedFiles {
+    private final List<SuppliedFile> files = new ArrayList<>();
+    private final Map<Digest, byte[]> usable = new HashMap<>();
+    private final Set<Digest> oversized = new HashSet<>();
+
+    SuppliedFiles(List<byte[]> supplied) {
+      for (byte[] bytes : supplied) {
+        SuppliedFile file = new SuppliedFile(Digests.sha256(bytes), bytes.length, bytes);
+        files.add(file);
+        if (file.oversized()) {
+          oversized.add(file.digest());
+        } else {
+          usable.putIfAbsent(file.digest(), file.bytes());
+        }
+      }
+    }
+
+    Optional<byte[]> usable(Digest digest) {
+      return Optional.ofNullable(usable.get(digest));
+    }
+
+    boolean oversized(Digest digest) {
+      return oversized.contains(digest);
+    }
+  }
+}
