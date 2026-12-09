@@ -10,9 +10,9 @@ import org.openfitnessframework.off.evaluator.definition.DefinitionFolderExcepti
 import org.openfitnessframework.off.evaluator.definition.SupportedSet;
 
 /**
- * Reads the evaluation settings at {@code ova serve} start (PROJ-7, AC-1 to AC-3, AC-22, AC-41). A
- * bad value names the setting; a bad definition file is named with off-core's violation code, never
- * with its content.
+ * Reads the evaluation settings at {@code ova serve} start (PROJ-7, AC-1 to AC-3, AC-22, AC-41,
+ * AC-47). A bad value names the setting; a bad definition file is named with off-core's violation
+ * code, never with its content.
  */
 public final class EvaluationConfiguration {
 
@@ -28,14 +28,29 @@ public final class EvaluationConfiguration {
   /** Most bytes all running evaluations of the instance hold. */
   public static final String MEMORY_BYTES = "OVA_EVALUATION_MEMORY_BYTES";
 
+  /** Total of resolved artifacts per evaluation, for the resolver and off-core alike. */
+  public static final String MAX_TOTAL_BYTES = "OVA_EVALUATION_MAX_TOTAL_BYTES";
+
   /** Default of {@code OVA_EVALUATOR_ID}. */
   public static final String DEFAULT_EVALUATOR_ID = "https://open-fitness-framework.org/ova";
 
   /** Default of {@code OVA_EVALUATION_MAX_BODY_BYTES}: 64 MiB. */
   public static final long DEFAULT_MAX_BODY_BYTES = 64L * 1024 * 1024;
 
-  /** Default and least value of {@code OVA_EVALUATION_MEMORY_BYTES}: 272 MiB. */
-  public static final long MIN_MEMORY_BYTES = 272L * 1024 * 1024;
+  /** Default of {@code OVA_EVALUATION_MAX_TOTAL_BYTES}: 64 MiB. */
+  public static final long DEFAULT_MAX_TOTAL_BYTES = 64L * 1024 * 1024;
+
+  /** Least value of {@code OVA_EVALUATION_MAX_TOTAL_BYTES}: 16 MiB. */
+  public static final long MIN_MAX_TOTAL_BYTES = 16L * 1024 * 1024;
+
+  /** Largest value of {@code OVA_EVALUATION_MAX_TOTAL_BYTES}: 256 MiB, off-core's own total. */
+  public static final long LARGEST_MAX_TOTAL_BYTES = 256L * 1024 * 1024;
+
+  /** Room for the request in the budget, beyond the total: 16 MiB (off-core's document limit). */
+  public static final long REQUEST_ROOM_BYTES = 16L * 1024 * 1024;
+
+  /** Default of {@code OVA_EVALUATION_MEMORY_BYTES}: 80 MiB, the default total plus a request. */
+  public static final long DEFAULT_MEMORY_BYTES = DEFAULT_MAX_TOTAL_BYTES + REQUEST_ROOM_BYTES;
 
   private EvaluationConfiguration() {}
 
@@ -46,9 +61,14 @@ public final class EvaluationConfiguration {
    * @param evaluatorId {@code evaluator.id}
    * @param maxBodyBytes most bytes of a body
    * @param memoryBytes the byte budget of the instance
+   * @param maxTotalBytes the total of resolved artifacts per evaluation
    */
   public record Settings(
-      SupportedSet definitions, String evaluatorId, long maxBodyBytes, long memoryBytes) {}
+      SupportedSet definitions,
+      String evaluatorId,
+      long maxBodyBytes,
+      long memoryBytes,
+      long maxTotalBytes) {}
 
   /**
    * Builds the settings from the given environment.
@@ -65,15 +85,31 @@ public final class EvaluationConfiguration {
       throw new ConfigurationException(EVALUATOR_ID + " must be an absolute URI");
     }
     long maxBody = number(environment, MAX_BODY_BYTES, DEFAULT_MAX_BODY_BYTES);
-    long memory = number(environment, MEMORY_BYTES, MIN_MEMORY_BYTES);
-    if (memory < MIN_MEMORY_BYTES) {
+    long memory = number(environment, MEMORY_BYTES, DEFAULT_MEMORY_BYTES);
+    long total = number(environment, MAX_TOTAL_BYTES, DEFAULT_MAX_TOTAL_BYTES);
+    if (total < MIN_MAX_TOTAL_BYTES || total > LARGEST_MAX_TOTAL_BYTES) {
       throw new ConfigurationException(
-          MEMORY_BYTES + " must be at least " + MIN_MEMORY_BYTES + " (272 MiB)");
+          MAX_TOTAL_BYTES
+              + " must be from "
+              + MIN_MAX_TOTAL_BYTES
+              + " (16 MiB) to "
+              + LARGEST_MAX_TOTAL_BYTES
+              + " (256 MiB)");
+    }
+    if (memory < total + REQUEST_ROOM_BYTES) {
+      throw new ConfigurationException(
+          MEMORY_BYTES
+              + " must be at least "
+              + MAX_TOTAL_BYTES
+              + " plus "
+              + REQUEST_ROOM_BYTES
+              + " (16 MiB), here "
+              + (total + REQUEST_ROOM_BYTES));
     }
     if (maxBody > memory) {
       throw new ConfigurationException(MAX_BODY_BYTES + " must not be larger than " + MEMORY_BYTES);
     }
-    return new Settings(definitions(environment), evaluatorId, maxBody, memory);
+    return new Settings(definitions(environment), evaluatorId, maxBody, memory, total);
   }
 
   private static SupportedSet definitions(Map<String, String> environment) {

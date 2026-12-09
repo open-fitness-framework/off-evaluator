@@ -77,9 +77,11 @@ public final class EvaluationService {
   /** How far {@code evaluatedAt} may lie after the clock (AC-23). */
   static final long MAX_SKEW_SECONDS = 60;
 
+  /** off-core's limits for reading the request (document size, number of reports). */
   private static final EvaluationLimits LIMITS = EvaluationLimits.DEFAULTS;
 
   private final Resolver resolver;
+  private final EvaluationLimits limits;
   private final PolicyAuthority policies;
   private final SupportedSet definitions;
   private final org.openfitnessframework.off.core.model.Evaluator identity;
@@ -104,6 +106,8 @@ public final class EvaluationService {
       Clock clock,
       Supplier<UUID> uuids) {
     this.resolver = Objects.requireNonNull(resolver, "resolver");
+    // the same total for off-core as for the resolution (AC-47)
+    this.limits = LIMITS.withMaxTotalResolvedBytes(resolver.maxTotalBytes());
     this.policies = Objects.requireNonNull(policies, "policies");
     this.definitions = Objects.requireNonNull(definitions, "definitions");
     this.identity = Objects.requireNonNull(identity, "identity");
@@ -167,7 +171,7 @@ public final class EvaluationService {
                   : ArtifactResolver.Lookup.missing("not resolved");
       FitnessDecision decision =
           Evaluator.create(
-                  onlyRequest, Set.of(NO_POLICY), definitions.definitions(), LIMITS, identity)
+                  onlyRequest, Set.of(NO_POLICY), definitions.definitions(), limits, identity)
               .evaluate(requestRef, decisionId, decidedAt);
       List<UnusedFile> unused = new ArrayList<>();
       for (byte[] file : input.files()) {
@@ -236,7 +240,7 @@ public final class EvaluationService {
     ResolvedArtifacts artifacts = completed.artifacts();
     ArtifactResolver offline = artifacts.resolverWith(requestRef, bytes);
     FitnessDecision decision =
-        Evaluator.create(offline, authorized, definitions.definitions(), LIMITS, identity)
+        Evaluator.create(offline, authorized, definitions.definitions(), limits, identity)
             .evaluate(requestRef, decisionId, decidedAt);
 
     List<ReportEntry> reports = notChecked(request);
@@ -244,7 +248,7 @@ public final class EvaluationService {
     if (decision.evaluationStatus() == EvaluationStatus.COMPLETED) {
       PreparationResult prepared =
           EvaluationPreparation.prepare(
-              request, offline, authorized, definitions.definitions(), LIMITS);
+              request, offline, authorized, definitions.definitions(), limits);
       if (prepared instanceof PreparedEvaluation p) {
         reports = reports(p.inventory(), decision);
         profile = p.profile();
@@ -265,11 +269,11 @@ public final class EvaluationService {
     return authorized.isEmpty() ? Set.of(NO_POLICY) : authorized;
   }
 
-  private static String limitMessage(ResolveResult.Limit limit) {
+  private String limitMessage(ResolveResult.Limit limit) {
     return switch (limit) {
       case TOTAL_BYTES ->
           "evaluation: RESOURCE_LIMIT: the resolved artifacts exceed the total limit of "
-              + Resolver.MAX_TOTAL_BYTES
+              + resolver.maxTotalBytes()
               + " bytes";
       case DEADLINE -> "evaluation: RESOURCE_LIMIT: the resolution did not end before its deadline";
     };

@@ -64,7 +64,8 @@ import picocli.CommandLine.Option;
           + " (all or none), the other OVA_GATEWAY_* and OVA_FETCH_* settings,"
           + " OVA_OFC_BASE_URL and OVA_RESOLVE_DEADLINE;"
           + " for evaluations OVA_DEFINITIONS_DIR, OVA_EVALUATOR_ID,"
-          + " OVA_EVALUATION_MAX_BODY_BYTES and OVA_EVALUATION_MEMORY_BYTES;"
+          + " OVA_EVALUATION_MAX_BODY_BYTES, OVA_EVALUATION_MEMORY_BYTES and"
+          + " OVA_EVALUATION_MAX_TOTAL_BYTES;"
           + " for /health HEALTH_TOKEN_FILE (HEALTH_TOKEN is refused).",
       "Example: ova serve --port 8080"
     },
@@ -138,7 +139,8 @@ final class ServeCommand implements Callable<Integer> {
             fetchRules,
             HostResolver.SYSTEM,
             new StoreTrustPolicies(store),
-            clock);
+            clock,
+            evaluationSettings.maxTotalBytes());
     EvaluationService evaluations =
         new EvaluationService(
             Objects.requireNonNull(resolver),
