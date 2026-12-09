@@ -526,6 +526,32 @@ class PolicyDraftsTest {
   }
 
   @Test
+  void aBaseIssuerFromItsJwksGetsTheCurrentKeysAndTheDiffShowsEachKey() throws Exception {
+    String a = "https://a.example/issuer";
+    String digest = store.add(TestPolicies.policy(P, "1"));
+    keys.json("/rotated.json", jwks(ec(a + "#k2", "")));
+
+    DraftOutcome.Drafted drafted =
+        drafted(
+            draft(
+                request(
+                    "\"version\":\"2\",\"base\":\"" + digest + "\"",
+                    jwksIssuer(a, url("/rotated.json"), null, def("https://defs.example/d1")))));
+
+    List<PolicyChange> keyChanges =
+        Objects.requireNonNull(drafted.diff()).changes().stream()
+            .filter(c -> c.location().contains(".keys"))
+            .toList();
+    assertThat(keyChanges)
+        .extracting(PolicyChange::kind)
+        .containsExactlyInAnyOrder(ChangeKind.ADDED, ChangeKind.REMOVED);
+    assertThat(keyChanges)
+        .extracting(PolicyChange::location)
+        .anySatisfy(l -> assertThat(l).contains("#k2"))
+        .anySatisfy(l -> assertThat(l).contains("#k1"));
+  }
+
+  @Test
   void notesAVersionInUseLast() throws Exception {
     String a = "https://a.example/issuer";
     String digest = store.add(TestPolicies.policy(P, "1"));
