@@ -94,6 +94,7 @@ final class StubServer implements AutoCloseable {
   private void handle(HttpExchange exchange) throws IOException {
     int now = inFlight.incrementAndGet();
     maxInFlight.accumulateAndGet(now, Math::max);
+    boolean counted = true;
     try {
       String target = exchange.getRequestURI().getRawPath();
       if (exchange.getRequestURI().getRawQuery() != null) {
@@ -106,6 +107,10 @@ final class StubServer implements AutoCloseable {
         Thread.sleep(delay);
       }
       answer.headers().forEach((k, v) -> exchange.getResponseHeaders().add(k, v));
+      // no longer in flight before the client can see the answer: once it has read the body it may
+      // start its next fetch, which must not find this one still counted
+      inFlight.decrementAndGet();
+      counted = false;
       exchange.sendResponseHeaders(
           answer.status(), answer.body().length == 0 ? -1 : answer.body().length);
       try (OutputStream out = exchange.getResponseBody()) {
@@ -116,7 +121,9 @@ final class StubServer implements AutoCloseable {
     } catch (IOException e) {
       // the client went away
     } finally {
-      inFlight.decrementAndGet();
+      if (counted) {
+        inFlight.decrementAndGet();
+      }
       exchange.close();
     }
   }
