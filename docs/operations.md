@@ -10,7 +10,7 @@
 
 | Environment | Host | Domain | Port (127.0.0.1) | Trigger | Data |
 |---|---|---|---|---|---|
-| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`; issuer and gateway keys generated at test time; later the OFC example environment with the specification's examples |
+| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`; issuer and gateway keys generated at test time (the E2E run serves the gateway JWKS from the runner host as `http://e2e-gateway.test:18443/jwks.json`); later the OFC example environment with the specification's examples |
 
 Staging, production, hosts, domains and ports belong to the combined OFE + OFC + OVA deployment. `environments` in `.factory/delivery.json` keeps only `test`.
 
@@ -86,8 +86,8 @@ No Infisical project here: the combined deployment provides the values. The OVA 
 
 **Settings** (not secret, environment variables):
 - database: `OVA_DATABASE_URL` (JDBC URL without credentials, e.g. `jdbc:postgresql://db:5432/ova`), `OVA_DATABASE_USER`;
-- gateway: `OVA_GATEWAY_ISSUER`, `OVA_GATEWAY_AUDIENCE`, `OVA_GATEWAY_JWKS_URL` (all three or none; setting only some stops the start), `OVA_GATEWAY_ROLE_CLAIM` (default `roles`), `OVA_GATEWAY_ORG_CLAIM` (default `org`), `OVA_GATEWAY_EVALUATE_ROLE` (default `ova:evaluate`), `OVA_GATEWAY_POLICY_ADMIN_ROLE` (default `ova:policy-admin`), `OVA_GATEWAY_JWKS_MAX_AGE` (default 1 hour) (PROJ-5);
-- OFC and fetching: `OVA_OFC_BASE_URL`, `OVA_FETCH_ALLOWED_HOSTS` (hosts that may be fetched over `http` or at non-public addresses; it does not limit public `https` hosts), `OVA_FETCH_CA_FILE` (extra CA certificates in PEM for every `https` fetch);
+- gateway: `OVA_GATEWAY_ISSUER`, `OVA_GATEWAY_AUDIENCE`, `OVA_GATEWAY_JWKS_URL` (all three or none; setting only some stops the start), `OVA_GATEWAY_ROLE_CLAIM` (default `roles`), `OVA_GATEWAY_ORG_CLAIM` (default `org`), `OVA_GATEWAY_EVALUATE_ROLE` (default `ova:evaluate`), `OVA_GATEWAY_POLICY_ADMIN_ROLE` (default `ova:policy-admin`), `OVA_GATEWAY_JWKS_MAX_AGE` (default `PT1H`; an ISO 8601 duration or whole seconds, greater than zero) (PROJ-5). The JWKS URL must be `https`, or `http` for a host on `OVA_FETCH_ALLOWED_HOSTS`. The OVA refreshes the JWKS every 5 minutes and once more for an unknown `kid`, at most every 30 seconds. The problem codes of the signed-in API are listed in `off-evaluator-server/src/main/resources/problems/catalogue.json`;
+- OFC and fetching: `OVA_OFC_BASE_URL`, `OVA_FETCH_ALLOWED_HOSTS` (comma-separated host names that may be fetched over `http` or at non-public addresses; it does not limit public `https` hosts), `OVA_FETCH_CA_FILE` (extra CA certificates in PEM for every `https` fetch);
 - other: `OVA_PUBLIC_BASE_URL`, `OVA_LOG_LEVEL`, `OVA_METRICS_ENABLED`, `OVA_METRICS_PORT`.
 
 The features that build them fix defaults, formats and limits, and update this list.
