@@ -59,10 +59,9 @@
 
     <!--
       Runtime dependencies. Declared here only; a module adds a library when the feature that
-      needs it is built. off-core: released versions from Maven Central only. 0.1.0 is the latest
-      release at /init; PROJ-4 raises it to the release with the fixes since 0.1.0 (docs/PRD.md).
+      needs it is built. off-core: released versions from Maven Central only; 0.2.0 since PROJ-4.
     -->
-    <off-core.version>0.1.0</off-core.version>
+    <off-core.version>0.2.0</off-core.version>
     <jackson.version>3.3.0</jackson.version>
     <jspecify.version>1.0.1</jspecify.version>
     <javalin.version>7.3.0</javalin.version>
@@ -149,6 +148,12 @@
         <groupId>org.jspecify</groupId>
         <artifactId>jspecify</artifactId>
         <version>${jspecify.version}</version>
+      </dependency>
+      <dependency>
+        <!-- compile-time only: JDBI's classes carry @GuardedBy, which javac must resolve under -Werror -->
+        <groupId>com.google.errorprone</groupId>
+        <artifactId>error_prone_annotations</artifactId>
+        <version>${errorprone.version}</version>
       </dependency>
       <dependency>
         <groupId>io.javalin</groupId>
