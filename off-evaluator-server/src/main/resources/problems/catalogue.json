@@ -1,0 +1,101 @@
+{
+  "base": "https://open-fitness-framework.org/ova/problems/",
+  "problems": [
+    {
+      "code": "AUTHENTICATION_FAILED",
+      "status": 401,
+      "title": "Authentication failed",
+      "detail": "Sign in through the OFF gateway and send its current token as Authorization: Bearer <token>."
+    },
+    {
+      "code": "GATEWAY_NOT_CONFIGURED",
+      "status": 503,
+      "title": "Sign-in is not configured",
+      "detail": "This OVA has no OFF gateway configured, so signed-in calls are closed. Ask the operator to set OVA_GATEWAY_ISSUER, OVA_GATEWAY_AUDIENCE and OVA_GATEWAY_JWKS_URL."
+    },
+    {
+      "code": "GATEWAY_JWKS_UNAVAILABLE",
+      "status": 503,
+      "title": "Gateway keys are unavailable",
+      "detail": "The OVA has no current copy of the gateway's keys and cannot check tokens right now. Try again after the time in Retry-After."
+    },
+    {
+      "code": "ROLE_MISSING",
+      "status": 403,
+      "title": "Role missing",
+      "detail": "Your token lacks the role this call needs: ova:evaluate or ova:policy-admin to list, read and compare policies, ova:policy-admin to publish or retire them. Ask your administrator for the role."
+    },
+    {
+      "code": "POLICY_NOT_FOUND",
+      "status": 404,
+      "title": "Policy version not found",
+      "detail": "Your organisation has no trust policy version with this digest. Check the digest, or list your organisation's policies and their versions."
+    },
+    {
+      "code": "INVALID_LIMIT",
+      "status": 400,
+      "title": "Invalid limit",
+      "detail": "Send limit as a whole number from 1 to 1000, or leave it out for 100."
+    },
+    {
+      "code": "INVALID_CURSOR",
+      "status": 400,
+      "title": "Invalid cursor",
+      "detail": "Send the cursor exactly as the previous page of the same list and query returned it, or leave it out to start from the first page."
+    },
+    {
+      "code": "MISSING_PARAMETER",
+      "status": 400,
+      "title": "Missing parameter",
+      "detail": "Add the query parameter named in the member parameter and call again."
+    },
+    {
+      "code": "INVALID_DIGEST",
+      "status": 400,
+      "title": "Invalid digest",
+      "detail": "Send the SHA-256 digest as 64 lowercase hexadecimal characters; the member parameter names where."
+    },
+    {
+      "code": "VERSION_CONFLICT",
+      "status": 409,
+      "title": "Version already used",
+      "detail": "Your organisation already has other bytes under this policy id and version; a version never changes. Publish your policy with a new version."
+    },
+    {
+      "code": "POLICY_VERSION_RETIRED",
+      "status": 409,
+      "title": "Policy version is retired",
+      "detail": "These exact bytes are a retired version of your organisation's policy, and retiring is permanent. Publish the policy with a new version."
+    },
+    {
+      "code": "POLICY_INVALID",
+      "status": 422,
+      "title": "Not a valid trust policy",
+      "detail": "The body is not a trust policy of the OFF specification. Correct every violation listed in violations and send it again."
+    },
+    {
+      "code": "POLICY_TOO_LARGE",
+      "status": 413,
+      "title": "Policy too large",
+      "detail": "Send at most 16 MiB (16777216 bytes) as the policy."
+    },
+    {
+      "code": "UNSUPPORTED_MEDIA_TYPE",
+      "status": 415,
+      "title": "Unsupported media type",
+      "detail": "Send the policy with Content-Type: application/json."
+    },
+    {
+      "code": "STORE_UNAVAILABLE",
+      "status": 503,
+      "title": "Policy store unavailable",
+      "detail": "The policy store cannot be reached right now; nothing was changed. Try again after the time in Retry-After."
+    },
+    {
+      "code": "INTERNAL_ERROR",
+      "status": 500,
+      "title": "Internal error",
+      "detail": "The OVA could not complete the call. Try again; if it keeps failing, tell the operator."
+    }
+  ]
+}

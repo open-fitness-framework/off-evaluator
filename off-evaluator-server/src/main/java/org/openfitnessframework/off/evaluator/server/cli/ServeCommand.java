@@ -1,16 +1,30 @@
 package org.openfitnessframework.off.evaluator.server.cli;
 
 import io.javalin.Javalin;
+import java.time.Clock;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
+import org.openfitnessframework.off.evaluator.fetch.FetchRules;
+import org.openfitnessframework.off.evaluator.fetch.Fetcher;
+import org.openfitnessframework.off.evaluator.policy.PolicyStore;
 import org.openfitnessframework.off.evaluator.server.config.ConfigurationException;
 import org.openfitnessframework.off.evaluator.server.config.DatabaseConfiguration;
+import org.openfitnessframework.off.evaluator.server.config.FetchConfiguration;
+import org.openfitnessframework.off.evaluator.server.config.GatewayConfiguration;
+import org.openfitnessframework.off.evaluator.server.gateway.GatewayKeys;
+import org.openfitnessframework.off.evaluator.server.gateway.GatewaySettings;
+import org.openfitnessframework.off.evaluator.server.gateway.TokenVerifier;
 import org.openfitnessframework.off.evaluator.server.http.DatabaseReadiness;
 import org.openfitnessframework.off.evaluator.server.http.OpenApiDocument;
 import org.openfitnessframework.off.evaluator.server.http.OvaServer;
+import org.openfitnessframework.off.evaluator.server.http.ProblemCatalogue;
+import org.openfitnessframework.off.evaluator.server.http.SignedInApi;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -21,7 +35,9 @@ import picocli.CommandLine.Option;
     mixinStandardHelpOptions = true,
     description = {
       "Run the HTTP API until the process is stopped. Does not migrate the database.",
-      "Reads OVA_DATABASE_URL, OVA_DATABASE_USER and OVA_DATABASE_PASSWORD_FILE.",
+      "Reads OVA_DATABASE_URL, OVA_DATABASE_USER and OVA_DATABASE_PASSWORD_FILE;"
+          + " for sign-in OVA_GATEWAY_ISSUER, OVA_GATEWAY_AUDIENCE and OVA_GATEWAY_JWKS_URL"
+          + " (all or none) and the other OVA_GATEWAY_* and OVA_FETCH_* settings.",
       "Example: ova serve --port 8080"
     },
     exitCodeListHeading = "%nExit codes:%n",
@@ -33,9 +49,11 @@ import picocli.CommandLine.Option;
 final class ServeCommand implements Callable<Integer> {
 
   private final Map<String, String> environment;
+  private final Clock clock;
   private final CountDownLatch stopped = new CountDownLatch(1);
   private volatile @Nullable Javalin server;
   private volatile @Nullable DatabaseReadiness readiness;
+  private volatile @Nullable GatewayKeys gatewayKeys;
 
   @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
 
@@ -46,22 +64,48 @@ final class ServeCommand implements Callable<Integer> {
   int port = 8080;
 
   ServeCommand(Map<String, String> environment) {
+    this(environment, Clock.systemUTC());
+  }
+
+  ServeCommand(Map<String, String> environment, Clock clock) {
     this.environment = environment;
+    this.clock = clock;
   }
 
   @Override
   public Integer call() throws InterruptedException {
     CommandLine commandLine = Objects.requireNonNull(spec).commandLine();
-    DatabaseReadiness pool;
+    DatabaseSettings database;
+    FetchRules fetchRules;
+    Optional<GatewaySettings> gateway;
     try {
-      pool = new DatabaseReadiness(DatabaseConfiguration.fromEnvironment(environment));
+      database = DatabaseConfiguration.fromEnvironment(environment);
+      fetchRules = FetchConfiguration.fromEnvironment(environment);
+      gateway = GatewayConfiguration.fromEnvironment(environment, fetchRules);
     } catch (ConfigurationException e) {
       commandLine.getErr().println("ova serve: " + e.getMessage());
       return Ova.INVALID;
     }
+    DatabaseReadiness pool = new DatabaseReadiness(database);
+    PolicyStore store = new PolicyStore(pool.dataSource(), clock, UUID::randomUUID);
+    GatewayKeys keys = null;
+    TokenVerifier verifier = null;
+    if (gateway.isPresent()) {
+      GatewaySettings settings = gateway.get();
+      keys =
+          new GatewayKeys(
+              settings.jwksUrl(), settings.jwksMaxAge(), new Fetcher(fetchRules), clock);
+      verifier = new TokenVerifier(settings, keys, clock);
+    }
     Javalin app;
     try {
-      app = OvaServer.create(port, pool, OpenApiDocument.loadAsJson()).start();
+      app =
+          OvaServer.create(
+                  port,
+                  pool,
+                  OpenApiDocument.loadAsJson(),
+                  new SignedInApi(verifier, store, ProblemCatalogue.load()))
+              .start();
     } catch (RuntimeException e) {
       pool.close();
       commandLine.getErr().println("ova serve: could not start on port " + port);
@@ -69,8 +113,20 @@ final class ServeCommand implements Callable<Integer> {
     }
     server = app;
     readiness = pool;
+    if (keys != null) {
+      // the first fetch runs in the background; the start never waits for it
+      keys.start();
+      gatewayKeys = keys;
+    }
     Runtime.getRuntime().addShutdownHook(new Thread(this::stop, "ova-shutdown"));
-    commandLine.getErr().println("ova serve: listening on port " + app.port());
+    commandLine
+        .getErr()
+        .println(
+            "ova serve: listening on port "
+                + app.port()
+                + (keys == null
+                    ? "; no gateway configured, signed-in endpoints answer 503"
+                    : "; gateway sign-in on"));
     stopped.await();
     return 0;
   }
@@ -81,11 +137,15 @@ final class ServeCommand implements Callable<Integer> {
     return app == null ? -1 : app.port();
   }
 
-  /** Stops the server and closes the pool; lets {@link #call()} return. */
+  /** Stops the server, the JWKS refresh and the pool; lets {@link #call()} return. */
   void stop() {
     Javalin app = server;
     if (app != null) {
       app.stop();
+    }
+    GatewayKeys keys = gatewayKeys;
+    if (keys != null) {
+      keys.close();
     }
     DatabaseReadiness pool = readiness;
     if (pool != null) {

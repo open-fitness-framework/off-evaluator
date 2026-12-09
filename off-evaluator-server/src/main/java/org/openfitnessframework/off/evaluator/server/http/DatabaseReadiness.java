@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
+import javax.sql.DataSource;
 import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
 
 /**
@@ -50,6 +51,15 @@ public final class DatabaseReadiness implements ReadinessCheck, AutoCloseable {
     } catch (SQLException | RuntimeException e) {
       return false;
     }
+  }
+
+  /**
+   * Returns the pool, for the policy store.
+   *
+   * @return the pooled data source
+   */
+  public DataSource dataSource() {
+    return dataSource;
   }
 
   @Override
