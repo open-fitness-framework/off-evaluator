@@ -1,0 +1,77 @@
+# Design: PROJ-7 Evaluation of Supplied Requests
+
+**Spec:** [spec.md](spec.md)
+
+## A) Components
+```
+off-evaluator-core (no HTTP)
++-- definition                     new
+|   +-- Definition folder          reads OVA_DEFINITIONS_DIR once: *.json directly in the folder
+|   |                              (not starting with "."), at most 16 MiB each; id from the document,
+|   |                              digest = SHA-256 of the file; built into off-core's SupportedDefinitions
+|   +-- Attribute completeness     the built-in §7.3 plug-in, used only for the Appendix A definition at
+|   |   plug-in                    its exact digest; every other definition is "generic only"
+|   +-- Supported set              off-core's set plus, per definition, "plugin" or "generic-only"
++-- evaluate                       new
+|   +-- Byte budget                per instance, OVA_EVALUATION_MEMORY_BYTES; one lease per evaluation;
+|   |                              waits in order of arrival, at most 10 s; then "capacity"
+|   +-- Evaluation service         one call = one evaluation: evaluatedAt / decidedAt rules, the pinned
+|   |                              request ref, authorized policies from the store, PROJ-6 resolution,
+|   |                              off-core's Evaluator, the evaluation record
+|   +-- Evaluation record          reports (accepted, excluded, duplicate, irrelevant, not-checked),
+|                                  trust policy state, definitions used, PROJ-6's resolution record
++-- resolve / fetch                PROJ-6, extended: every byte a fetch receives, every cache hit and
+                                   every store policy is taken from the evaluation's lease
+
+off-evaluator-server
++-- config/Evaluation configuration  OVA_DEFINITIONS_DIR, OVA_EVALUATOR_ID,
+|                                    OVA_EVALUATION_MAX_BODY_BYTES, OVA_EVALUATION_MEMORY_BYTES
++-- http/Evaluation API              GET /v1/definitions/supported (public)
+|                                    POST /v1/evaluations (sign-in, role ova:evaluate)
+|   +-- Request body                 application/json (raw bytes) or multipart/form-data
+|   |                                (one "request" part, "file" parts), read against the body limit
+|   |                                and the byte budget as the bytes arrive
+|   +-- Evaluation JSON              {decision, request, record}
++-- cli/serve                        builds definitions, budget and service at start; logs the count
+```
+
+## B) Data Model
+Nothing is stored. In memory only:
+
+- **Supported definitions:** per file the reference (`id`, SHA-256) and the parsed document; read once at start, never reloaded.
+- **Byte budget:** bytes in use by all running evaluations, never above `OVA_EVALUATION_MEMORY_BYTES` (default 272 MiB). Counted: the request body as it is read, the bytes each fetch has received so far, resolved artifacts (cache hits and store policies included) until the answer is sent. Supplied files that no pinned artifact uses are given back after resolution.
+- **Evaluation answer** (not kept after the response):
+  - `decision`: off-core's `FitnessDecision` (or the OVA's `RESOURCE_LIMIT` error decision when PROJ-6 hits a limit);
+  - `request`: the received request as JSON, or `null`;
+  - `record`: `reports` (one per `reportResources` entry: `id`, `digest`, `status`, `reasons` or `duplicateOf`), `trustPolicy` (`id`, `digest`, `state`: `authorized`, `retired`, `not-in-store`), `definitions` (`id`, `digest`, `support`), `resolution` (PROJ-6's record as JSON).
+
+## C) Technical Decisions
+- **Decision and inventory from off-core, in two passes:** `Evaluator.evaluate` gives the decision exactly as off-core writes it. For a completed decision, `EvaluationPreparation.prepare` runs again on the same verified bytes to get the per-report inventory (excluded, quarantined, duplicate, applicable). Both passes are deterministic, so they agree. An error decision skips the second pass (every report is `not-checked`).
+- **Report status from inventory plus trace:** excluded and quarantined entries are `excluded` with off-core's reasons; duplicates name their primary; an applicable report is `accepted` if an `acceptedTrace` entry names its payload `id`, `excluded` (distinct, sorted codes) if only `excludedTrace` entries name it, otherwise `irrelevant`.
+- **Authorized policies:** the organisation's versions that are not retired (`PolicyStore.authorizedSet`, read anew per call). off-core requires at least one authorized policy, so an organisation without versions gets a placeholder reference (`urn:ova:no-authorized-policy`) that no store holds; off-core then writes `POLICY_UNAVAILABLE` as for any unauthorized policy (EC-1).
+- **Request that is not valid (AC-17):** step 1 is checked before anything else (size, `EvaluationRequest.read`, `requiredExtensions`, more than 10,000 `reportResources`); then nothing is resolved, the store is not asked, and off-core decides on the request bytes alone.
+- **Budget hooks into PROJ-6:** the resolver and fetcher take an allowance per evaluation. The fetcher takes bytes in 64 KiB steps as they arrive (the whole `Content-Length` before allocating it); a fetch that does not resolve gives its bytes back. A cache hit and a store policy are taken when resolved.
+- **Waiting and deadlock:** a wait for the budget is served in order of arrival of the evaluations and lasts at most 10 s; then `503 EVALUATION_CAPACITY` with `Retry-After: 5`. When every evaluation that holds bytes is itself waiting, none can ever proceed; then the youngest of them ends at once with `503 EVALUATION_CAPACITY` and gives its bytes back, so the oldest can finish.
+- **Body reading:** our own small multipart reader on the exact bytes (no temporary files, nothing decoded or normalised); the body limit and the budget apply as the bytes arrive, with or without `Content-Length`.
+- **The answer is written as bytes:** the decision's JCS bytes, the request's original bytes when they are strict JSON (else `null`), and the record written with Jackson.
+- **Lenient read of `evaluatedAt` and `id`:** the request bytes are parsed as strict JSON (at most 16 MiB) only to find `evaluatedAt` (§4.2) and an absolute-URI `id`, also when the request is otherwise invalid (AC-23, AC-27).
+- **Clock and ids injected:** `Clock` and `Supplier<UUID>` come from `ova serve`; tests use `Clock.fixed`.
+
+## D) Dependencies
+None new.
+
+## E) Backend Needed?
+Yes: two endpoints, four settings checked at `ova serve` start.
+
+## F) Operations
+- **New dependencies → health check:** none.
+- **New state → `state`:** none (nothing stored); the definitions folder is configuration, mounted read-only.
+- **New secrets:** none.
+- **Settings:** `OVA_DEFINITIONS_DIR`, `OVA_EVALUATOR_ID`, `OVA_EVALUATION_MAX_BODY_BYTES`, `OVA_EVALUATION_MEMORY_BYTES` in `docs/operations.md`, section 6, with the note on one folder for all instances.
+- **Feature flag:** none.
+
+## Decision Log
+- **Decision:** two off-core passes (decision, then inventory) | **Alternative:** rebuild the decision from the inventory | **Trade-off:** the decision is exactly off-core's; a completed evaluation verifies reports twice (2026-12-09)
+- **Decision:** youngest deadlocked evaluation ends at once | **Alternative:** let all wait the full 10 s | **Trade-off:** under overload at least the oldest evaluation finishes instead of all ending with 503 (2026-12-09)
+- **Decision:** placeholder authorized policy for an organisation without versions | **Alternative:** OVA-written `POLICY_UNAVAILABLE` decision | **Trade-off:** the decision stays off-core's, with every other input error it finds (2026-12-09)
+- **Decision:** own multipart reader | **Alternative:** Jetty's multipart support | **Trade-off:** exact bytes, limits and budget as bytes arrive; a few hundred lines of our own (2026-12-09)
