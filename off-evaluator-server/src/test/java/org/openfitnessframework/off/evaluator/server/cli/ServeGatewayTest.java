@@ -91,6 +91,29 @@ class ServeGatewayTest {
     }
   }
 
+  // PROJ-6, AC-1, AC-2
+  @Test
+  void unusableResolverSettingsStopTheStartWithExitCode2() {
+    for (Map<String, String> extra :
+        List.of(
+            Map.of("OVA_OFC_BASE_URL", "https://ofc.example/ofc"),
+            Map.of("OVA_OFC_BASE_URL", "http://ofc.example/"),
+            Map.of("OVA_FETCH_MIRRORS", "https://m.example/?a=1"),
+            Map.of("OVA_FETCH_ID_PREFIXES", "ftp://a.example/"),
+            Map.of("OVA_FETCH_TIMEOUT", "0"),
+            Map.of("OVA_FETCH_PARALLELISM", "many"),
+            Map.of("OVA_RESOLVE_DEADLINE", "-PT1M"),
+            Map.of("OVA_FETCH_CACHE_BYTES", "-5"))) {
+      StringWriter out = new StringWriter();
+      CommandLine commandLine = Ova.commandLine(environment(extra));
+      commandLine.setErr(new PrintWriter(out, true));
+      assertThat(commandLine.execute("serve", "--port", "0")).as(extra.toString()).isEqualTo(2);
+      assertThat(out.toString())
+          .as(extra.toString())
+          .contains("ova serve: " + extra.keySet().iterator().next());
+    }
+  }
+
   @Test
   void servesSignedInCallsOnceTheBackgroundFetchHasTheKeys() throws Exception {
     try (TestGateway gateway = new TestGateway()) {
@@ -149,7 +172,8 @@ class ServeGatewayTest {
 
   @Test
   void withoutAGatewayTheServerStartsAndSaysSo() throws Exception {
-    ServeCommand serve = new ServeCommand(environment(Map.of()));
+    ServeCommand serve =
+        new ServeCommand(environment(Map.of("OVA_FETCH_MIRRORS", "https://mirror.example/")));
     CommandLine commandLine = new CommandLine(serve);
     commandLine.setErr(new PrintWriter(err, true));
     CompletableFuture<Integer> exit =
@@ -169,6 +193,10 @@ class ServeGatewayTest {
                   HttpResponse.BodyHandlers.ofString());
       assertThat(caller.statusCode()).isEqualTo(503);
       assertThat(caller.body()).contains("GATEWAY_NOT_CONFIGURED");
+      // PROJ-6: the resolver is built with the settings at start
+      assertThat(serve.resolver()).isNotNull();
+      assertThat(java.util.Objects.requireNonNull(serve.resolver()).settings().mirrors())
+          .hasSize(1);
     } finally {
       serve.stop();
     }
