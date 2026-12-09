@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
+import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.Digest;
 import org.openfitnessframework.off.evaluator.db.PolicyRepository;
@@ -183,6 +184,129 @@ public final class PolicyStore {
       return new DiffResult.NotFound(DiffResult.Side.OLD);
     }
     return PolicyDiffer.diff(stored.get().bytes(), candidate);
+  }
+
+  /**
+   * Finds a version by digest alone; within an organisation the digest identifies one version,
+   * because the policy {@code id} is part of the bytes (PROJ-5, AC-19).
+   *
+   * @param organisation the organisation
+   * @param digest SHA-256 of the bytes, lower-case hex
+   * @return the version, retired or not; empty if the organisation has no such version
+   */
+  public Optional<PolicyVersion> versionByDigest(String organisation, String digest) {
+    return repository.versionByDigest(organisation, digest);
+  }
+
+  /**
+   * Reads a version with its exact bytes by digest alone (PROJ-5, AC-20).
+   *
+   * @param organisation the organisation
+   * @param digest SHA-256 of the bytes, lower-case hex
+   * @return the version, retired or not; empty if the organisation has no such version
+   */
+  public Optional<StoredPolicy> readByDigest(String organisation, String digest) {
+    return repository.readByDigest(organisation, digest);
+  }
+
+  /**
+   * Lists one page of the organisation's policies: one entry per policy {@code id} in byte order,
+   * with its newest version that is not retired and its number of versions (PROJ-5, AC-15).
+   *
+   * @param organisation the organisation
+   * @param afterPolicyId the last policy {@code id} of the previous page, {@code null} for the
+   *     first
+   * @param limit most entries on the page, at least 1
+   * @return the page; its key is the last policy {@code id} when more policies follow
+   */
+  public Page<PolicySummary, String> policies(
+      String organisation, @Nullable String afterPolicyId, int limit) {
+    requirePositive(limit);
+    return repository.policies(organisation, afterPolicyId, limit);
+  }
+
+  /**
+   * Lists one page of a policy's versions, newest first in publication order (PROJ-5, AC-16).
+   *
+   * @param organisation the organisation
+   * @param policyId the policy {@code id}
+   * @param version only this {@code version}, or {@code null} for all
+   * @param beforePosition the key of the previous page, {@code null} for the first page
+   * @param limit most versions on the page, at least 1
+   * @return the page; its key continues the list when more versions follow
+   */
+  public Page<PolicyVersion, Long> versions(
+      String organisation,
+      String policyId,
+      @Nullable String version,
+      @Nullable Long beforePosition,
+      int limit) {
+    requirePositive(limit);
+    return repository.versionsOf(organisation, policyId, version, beforePosition, limit);
+  }
+
+  /**
+   * Retires a version named by digest alone, as {@link #retire(String, VersionRef, String)}.
+   *
+   * @param organisation the organisation
+   * @param digest SHA-256 of the bytes, lower-case hex
+   * @param sub who retires it
+   * @return what happened; {@link RetireResult.NotFound} if the organisation has no such version
+   */
+  public RetireResult retireByDigest(String organisation, String digest, String sub) {
+    Optional<String> problem = StoreInput.subProblem(sub);
+    if (problem.isPresent()) {
+      return new RetireResult.InvalidInput(problem.get());
+    }
+    Optional<PolicyVersion> version = versionByDigest(organisation, digest);
+    if (version.isEmpty()) {
+      return new RetireResult.NotFound();
+    }
+    return retire(organisation, VersionRef.byDigest(version.get().policyId(), digest), sub);
+  }
+
+  /**
+   * Compares two stored versions named by digest alone (PROJ-5, AC-31).
+   *
+   * @param organisation the organisation
+   * @param oldDigest digest of the old version
+   * @param newDigest digest of the new version
+   * @return the changes, or which version the organisation does not have
+   */
+  public DiffResult diffByDigest(String organisation, String oldDigest, String newDigest) {
+    Optional<StoredPolicy> oldPolicy = readByDigest(organisation, oldDigest);
+    if (oldPolicy.isEmpty()) {
+      return new DiffResult.NotFound(DiffResult.Side.OLD);
+    }
+    Optional<StoredPolicy> newPolicy = readByDigest(organisation, newDigest);
+    if (newPolicy.isEmpty()) {
+      return new DiffResult.NotFound(DiffResult.Side.NEW);
+    }
+    return PolicyDiffer.diff(oldPolicy.get().bytes(), newPolicy.get().bytes());
+  }
+
+  /**
+   * Compares a stored version named by digest alone with a candidate that is not stored (PROJ-5,
+   * AC-32).
+   *
+   * @param organisation the organisation
+   * @param storedDigest digest of the stored version, the old side
+   * @param candidate the candidate's bytes, the new side
+   * @return the changes, the candidate's violations, or that the version is not found
+   */
+  public DiffResult diffByDigest(String organisation, String storedDigest, byte[] candidate) {
+    Objects.requireNonNull(candidate, "candidate");
+    Optional<StoredPolicy> stored = readByDigest(organisation, storedDigest);
+    if (stored.isEmpty()) {
+      return new DiffResult.NotFound(DiffResult.Side.OLD);
+    }
+    return PolicyDiffer.diff(stored.get().bytes(), candidate);
+  }
+
+  private static void requirePositive(int limit) {
+    if (limit < 1) {
+      throw new IllegalArgumentException("limit must be at least 1");
+    }
   }
 
   /**

@@ -47,8 +47,8 @@ class DatabaseMigratorIntegrationTest {
     MigrationOutcome first = migrator.migrate(settings);
     MigrationOutcome second = migrator.migrate(settings);
 
-    assertThat(first).isEqualTo(new MigrationOutcome(1, "1"));
-    assertThat(second).isEqualTo(new MigrationOutcome(0, "1"));
+    assertThat(first).isEqualTo(new MigrationOutcome(2, "2"));
+    assertThat(second).isEqualTo(new MigrationOutcome(0, "2"));
   }
 
   @Test

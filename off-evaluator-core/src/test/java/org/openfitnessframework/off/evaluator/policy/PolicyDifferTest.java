@@ -242,7 +242,10 @@ class PolicyDifferTest {
     assertThat(PolicyDiffer.diff(policy("1"), utf8("{\"x\":1,\"x\":2}")))
         .isEqualTo(
             new DiffResult.InvalidPolicy(
-                DiffResult.Side.NEW, List.of(new PolicyViolation("/x", "DUPLICATE_MEMBER"))));
+                DiffResult.Side.NEW,
+                List.of(
+                    new PolicyViolation(
+                        "/x", "DUPLICATE_MEMBER", new PolicyViolation.Position(7, 1, 8)))));
     assertThat(PolicyDiffer.diff(utf8("[]"), policy("1")))
         .isInstanceOf(DiffResult.InvalidPolicy.class)
         .extracting(r -> ((DiffResult.InvalidPolicy) r).side())
