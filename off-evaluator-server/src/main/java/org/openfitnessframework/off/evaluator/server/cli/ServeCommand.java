@@ -10,8 +10,14 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.core.model.Evaluator;
 import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
+import org.openfitnessframework.off.evaluator.definition.SupportedSet;
+import org.openfitnessframework.off.evaluator.evaluate.ByteBudget;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationService;
+import org.openfitnessframework.off.evaluator.evaluate.StorePolicyAuthority;
 import org.openfitnessframework.off.evaluator.fetch.FetchLocation;
 import org.openfitnessframework.off.evaluator.fetch.FetchRules;
 import org.openfitnessframework.off.evaluator.fetch.Fetcher;
@@ -22,6 +28,7 @@ import org.openfitnessframework.off.evaluator.resolve.ResolverSettings;
 import org.openfitnessframework.off.evaluator.resolve.StoreTrustPolicies;
 import org.openfitnessframework.off.evaluator.server.config.ConfigurationException;
 import org.openfitnessframework.off.evaluator.server.config.DatabaseConfiguration;
+import org.openfitnessframework.off.evaluator.server.config.EvaluationConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.FetchConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.GatewayConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.HealthConfiguration;
@@ -36,6 +43,7 @@ import org.openfitnessframework.off.evaluator.server.health.HealthChecks;
 import org.openfitnessframework.off.evaluator.server.health.HealthComponent;
 import org.openfitnessframework.off.evaluator.server.health.OfcComponent;
 import org.openfitnessframework.off.evaluator.server.http.DatabaseReadiness;
+import org.openfitnessframework.off.evaluator.server.http.EvaluationApi;
 import org.openfitnessframework.off.evaluator.server.http.HealthApi;
 import org.openfitnessframework.off.evaluator.server.http.OpenApiDocument;
 import org.openfitnessframework.off.evaluator.server.http.OvaServer;
@@ -55,6 +63,8 @@ import picocli.CommandLine.Option;
           + " for sign-in OVA_GATEWAY_ISSUER, OVA_GATEWAY_AUDIENCE and OVA_GATEWAY_JWKS_URL"
           + " (all or none), the other OVA_GATEWAY_* and OVA_FETCH_* settings,"
           + " OVA_OFC_BASE_URL and OVA_RESOLVE_DEADLINE;"
+          + " for evaluations OVA_DEFINITIONS_DIR, OVA_EVALUATOR_ID,"
+          + " OVA_EVALUATION_MAX_BODY_BYTES and OVA_EVALUATION_MEMORY_BYTES;"
           + " for /health HEALTH_TOKEN_FILE (HEALTH_TOKEN is refused).",
       "Example: ova serve --port 8080"
     },
@@ -68,6 +78,7 @@ final class ServeCommand implements Callable<Integer> {
 
   private final Map<String, String> environment;
   private final Clock clock;
+  private final Supplier<UUID> uuids;
   private final CountDownLatch stopped = new CountDownLatch(1);
   private volatile @Nullable Javalin server;
   private volatile @Nullable DatabaseReadiness readiness;
@@ -88,8 +99,13 @@ final class ServeCommand implements Callable<Integer> {
   }
 
   ServeCommand(Map<String, String> environment, Clock clock) {
+    this(environment, clock, UUID::randomUUID);
+  }
+
+  ServeCommand(Map<String, String> environment, Clock clock, Supplier<UUID> uuids) {
     this.environment = environment;
     this.clock = clock;
+    this.uuids = uuids;
   }
 
   @Override
@@ -100,6 +116,7 @@ final class ServeCommand implements Callable<Integer> {
     Optional<GatewaySettings> gateway;
     ResolverSettings resolverSettings;
     HealthSettings healthSettings;
+    EvaluationConfiguration.Settings evaluationSettings;
     try {
       healthSettings =
           HealthConfiguration.fromEnvironment(
@@ -108,14 +125,13 @@ final class ServeCommand implements Callable<Integer> {
       fetchRules = FetchConfiguration.fromEnvironment(environment);
       gateway = GatewayConfiguration.fromEnvironment(environment, fetchRules);
       resolverSettings = ResolveConfiguration.fromEnvironment(environment, fetchRules);
+      evaluationSettings = EvaluationConfiguration.fromEnvironment(environment);
     } catch (ConfigurationException e) {
       commandLine.getErr().println("ova serve: " + e.getMessage());
       return Ova.INVALID;
     }
     DatabaseReadiness pool = new DatabaseReadiness(database);
     PolicyStore store = new PolicyStore(pool.dataSource(), clock, UUID::randomUUID);
-    // used by the evaluation endpoint (PROJ-7); built here so that its settings are checked at
-    // start
     resolver =
         new Resolver(
             resolverSettings,
@@ -123,6 +139,29 @@ final class ServeCommand implements Callable<Integer> {
             HostResolver.SYSTEM,
             new StoreTrustPolicies(store),
             clock);
+    EvaluationService evaluations =
+        new EvaluationService(
+            Objects.requireNonNull(resolver),
+            new StorePolicyAuthority(store),
+            evaluationSettings.definitions(),
+            new Evaluator(evaluationSettings.evaluatorId(), healthSettings.version()),
+            clock,
+            uuids);
+    EvaluationApi evaluationApi =
+        new EvaluationApi(
+            evaluations,
+            new ByteBudget(evaluationSettings.memoryBytes(), ByteBudget.DEFAULT_MAX_WAIT),
+            evaluationSettings.maxBodyBytes());
+    SupportedSet definitions = evaluationSettings.definitions();
+    commandLine
+        .getErr()
+        .println(
+            "ova serve: "
+                + definitions.size()
+                + " supported assertion definitions, "
+                + definitions.pluginCount()
+                + " with the built-in plug-in"
+                + (definitions.size() == 0 ? "; no assertion definition is supported" : ""));
     GatewayKeys keys = null;
     TokenVerifier verifier = null;
     List<HealthComponent> components = new ArrayList<>();
@@ -149,7 +188,7 @@ final class ServeCommand implements Callable<Integer> {
                   port,
                   new HealthApi(checks::ready, checks::report, healthSettings, catalogue),
                   OpenApiDocument.loadAsJson(),
-                  new SignedInApi(verifier, store, catalogue))
+                  new SignedInApi(verifier, store, catalogue, evaluationApi))
               .start();
     } catch (RuntimeException e) {
       checks.close();

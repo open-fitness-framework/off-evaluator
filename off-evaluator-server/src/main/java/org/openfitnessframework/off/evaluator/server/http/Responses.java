@@ -13,6 +13,9 @@ final class Responses {
   static final String APPLICATION_JSON = "application/json";
   static final String PROBLEM_JSON = "application/problem+json";
 
+  /** Request attribute with the code of the problem answered, for the evaluation log line. */
+  static final String PROBLEM_ATTRIBUTE = "ova.problem";
+
   private final ProblemCatalogue catalogue;
 
   Responses(ProblemCatalogue catalogue) {
@@ -39,6 +42,7 @@ final class Responses {
     body.put("detail", entry.detail());
     body.put("code", code.name());
     extras.accept(body);
+    ctx.attribute(PROBLEM_ATTRIBUTE, code.name());
     ctx.status(entry.status()).contentType(PROBLEM_JSON).result(JSON.writeValueAsBytes(body));
   }
 }

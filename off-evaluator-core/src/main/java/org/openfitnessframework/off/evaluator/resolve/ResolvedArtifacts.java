@@ -1,5 +1,7 @@
 package org.openfitnessframework.off.evaluator.resolve;
 
+import java.io.ByteArrayInputStream;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -49,6 +51,25 @@ public final class ResolvedArtifacts {
       total += b.length;
     }
     return total;
+  }
+
+  /**
+   * A resolver for off-core over the verified bytes and one more artifact (the request), without
+   * copying them; it never fetches. off-core checks the digest of what it reads.
+   *
+   * @param request the pinned request
+   * @param requestBytes its bytes
+   * @return the resolver
+   */
+  public ArtifactResolver resolverWith(ArtifactRef request, byte[] requestBytes) {
+    Map<ArtifactRef, byte[]> all = new HashMap<>(bytes);
+    all.putIfAbsent(request, requestBytes);
+    return ref -> {
+      byte[] found = all.get(ref);
+      return found == null
+          ? ArtifactResolver.Lookup.missing("not resolved: " + ref.id())
+          : ArtifactResolver.Lookup.found(new ByteArrayInputStream(found));
+    };
   }
 
   /**

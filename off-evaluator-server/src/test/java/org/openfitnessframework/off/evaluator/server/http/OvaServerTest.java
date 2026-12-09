@@ -104,7 +104,9 @@ class OvaServerTest {
               "/v1/policies/sha256/{hex}",
               "/v1/policies/sha256/{hex}/content",
               "/v1/policies/sha256/{hex}/retire",
-              "/v1/policies/sha256/{hex}/diff");
+              "/v1/policies/sha256/{hex}/diff",
+              "/v1/definitions/supported",
+              "/v1/evaluations");
     } finally {
       app.stop();
     }

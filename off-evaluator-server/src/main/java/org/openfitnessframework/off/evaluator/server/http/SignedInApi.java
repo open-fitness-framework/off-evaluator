@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.evaluator.definition.SupportedSet;
 import org.openfitnessframework.off.evaluator.policy.AddResult;
 import org.openfitnessframework.off.evaluator.policy.DiffResult;
 import org.openfitnessframework.off.evaluator.policy.Page;
@@ -56,6 +57,20 @@ public final class SignedInApi {
   private final @Nullable TokenVerifier verifier;
   private final @Nullable PolicyStore store;
   private final Responses responses;
+  private final @Nullable EvaluationApi evaluation;
+
+  /**
+   * Creates the API without evaluations: the listing is empty and {@code POST /v1/evaluations}
+   * answers {@code 500} after sign-in.
+   *
+   * @param verifier checks gateway tokens; {@code null} without a configured gateway
+   * @param store the policy store; may be {@code null} only without a verifier
+   * @param catalogue the problem catalogue
+   */
+  public SignedInApi(
+      @Nullable TokenVerifier verifier, @Nullable PolicyStore store, ProblemCatalogue catalogue) {
+    this(verifier, store, catalogue, null);
+  }
 
   /**
    * Creates the API.
@@ -64,15 +79,20 @@ public final class SignedInApi {
    *     signed-in endpoint answers {@code 503 GATEWAY_NOT_CONFIGURED}
    * @param store the policy store; may be {@code null} only without a verifier
    * @param catalogue the problem catalogue
+   * @param evaluation the evaluation endpoints (PROJ-7)
    */
   public SignedInApi(
-      @Nullable TokenVerifier verifier, @Nullable PolicyStore store, ProblemCatalogue catalogue) {
+      @Nullable TokenVerifier verifier,
+      @Nullable PolicyStore store,
+      ProblemCatalogue catalogue,
+      @Nullable EvaluationApi evaluation) {
     if (verifier != null && store == null) {
       throw new IllegalArgumentException("a configured gateway needs the policy store");
     }
     this.verifier = verifier;
     this.store = store;
     this.responses = new Responses(Objects.requireNonNull(catalogue, "catalogue"));
+    this.evaluation = evaluation;
   }
 
   /** A handler for a request with a valid token. */
@@ -96,6 +116,27 @@ public final class SignedInApi {
     routes.post("/v1/policies/sha256/{hex}/retire", administering(this::retire));
     routes.get("/v1/policies/sha256/{hex}/diff", reading(this::diffStored));
     routes.post("/v1/policies/sha256/{hex}/diff", reading(this::diffCandidate));
+    SupportedSet definitions = evaluation == null ? SupportedSet.empty() : evaluation.definitions();
+    routes.get("/v1/definitions/supported", ctx -> EvaluationApi.listing(ctx, definitions));
+    Handler evaluate = evaluating(this::evaluate);
+    routes.post(
+        "/v1/evaluations",
+        ctx -> {
+          evaluate.handle(ctx);
+          String problem = ctx.attribute(Responses.PROBLEM_ATTRIBUTE);
+          if (problem != null) {
+            LOG.info("evaluation refused problem={}", problem);
+          }
+        });
+  }
+
+  private void evaluate(Context ctx, Caller caller) throws InterruptedException {
+    EvaluationApi api = evaluation;
+    if (api == null) {
+      responses.problem(ctx, ProblemCode.INTERNAL_ERROR);
+      return;
+    }
+    api.evaluate(ctx, caller, responses);
   }
 
   /** Answers an unexpected error of a signed-in call. */
@@ -139,6 +180,16 @@ public final class SignedInApi {
   private Handler reading(CallerHandler handler) {
     return signedIn((ctx, caller) -> {
       if (!caller.mayRead()) {
+        responses.problem(ctx, ProblemCode.ROLE_MISSING);
+        return;
+      }
+      handler.handle(ctx, caller);
+    });
+  }
+
+  private Handler evaluating(CallerHandler handler) {
+    return signedIn((ctx, caller) -> {
+      if (!caller.evaluator()) {
         responses.problem(ctx, ProblemCode.ROLE_MISSING);
         return;
       }
