@@ -44,7 +44,7 @@
 **Coordinates and packages**
 - groupId `org.open-fitness-framework`; artifactIds `off-evaluator-parent`, `off-evaluator-core`, `off-evaluator-server`, `off-evaluator-conformance-adapter`, `off-evaluator-e2e`. Nothing is published to Maven Central. Version `0.1.0-SNAPSHOT` until the first release.
 - Base package `org.openfitnessframework.off.evaluator`:
-  - `…evaluator` (`off-evaluator-core`): the façade with subpackages `policy` (store, versions, change records, drafts, diff, open trust), `resolve` (resolvers in their fixed order), `fetch` (the Section 13 fetcher), `definition` (supported definitions, the built-in plug-in, shipped definition documents), `evaluate` (evaluation service, evaluation record, byte budget), `build` (request building through OFC discovery), `db` (JDBI repositories);
+  - `…evaluator` (`off-evaluator-core`): the façade with subpackages `policy` (store, versions, change records, drafts, diff, open trust), `resolve` (resolvers in their fixed order), `fetch` (the Section 13 fetcher), `definition` (supported definitions read from `OVA_DEFINITIONS_DIR` at start, the built-in §7.3 plug-in), `evaluate` (evaluation service, evaluation record, byte budget), `build` (request building through OFC discovery), `db` (JDBI repositories);
   - `…evaluator.server` (`off-evaluator-server`): routes, gateway JWT, problem details, OpenAPI serving, `cli` (picocli commands);
   - `…evaluator.conformance` (`off-evaluator-conformance-adapter`): the adapter for off-conformance's protocol v1, class `core-evaluator`.
 - No JPMS modules: nothing is published as a library. Layering is enforced with ArchUnit.
@@ -54,7 +54,6 @@
 pom.xml                                         parent: versions, plugins, quality gates
 off-evaluator-core/                             domain, policy store, resolvers, evaluation, request building; no HTTP
   src/main/resources/db/migration/              Flyway migrations (V<n>__<name>.sql)
-  src/main/resources/definitions/               definition documents shipped at exact digests
 off-evaluator-server/                           Javalin adapter, openapi.yaml, `ova` commands; builds the runnable JAR
   src/main/resources/logging/                   the event catalogue that a test enforces
 off-evaluator-conformance-adapter/              entry point for off-conformance (protocol v1), no network, no database
