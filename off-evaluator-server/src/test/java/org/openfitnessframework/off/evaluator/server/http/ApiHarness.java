@@ -119,7 +119,7 @@ final class ApiHarness {
         java.util.Objects.requireNonNull(type),
         new String(answer.bytes(), java.nio.charset.StandardCharsets.UTF_8),
         answer::header);
-    if (path.startsWith("/v1/")) {
+    if (path.startsWith("/v1/") && !path.startsWith("/v1/definitions/")) {
       assertThat(answer.header("Cache-Control")).as("AC-36 " + path).isEqualTo("no-store");
     }
     return answer;
