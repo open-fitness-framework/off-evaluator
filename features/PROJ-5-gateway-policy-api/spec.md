@@ -5,7 +5,7 @@
 **Created:** 2026-12-09
 
 ## Dependencies
-- PROJ-4 (trust policy store): adding, listing, reading, newest version, retiring and the diff, used here unchanged
+- PROJ-4 (trust policy store): its rules for adding, reading, newest version, retiring and the diff apply unchanged; this feature adds the lookups the API needs (a version by digest alone within an organisation, paged lists, one entry per policy with its newest version) and the indexes for them (AC-39)
 - PROJ-2 (CI and test environment): `ova serve`, `openapi.yaml` served at `/openapi.json`, the E2E tests against the image
 
 ## User Stories
