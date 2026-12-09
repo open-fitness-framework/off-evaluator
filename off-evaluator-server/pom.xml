@@ -57,9 +57,11 @@
       <artifactId>jackson-dataformat-yaml</artifactId>
     </dependency>
     <dependency>
+      <!-- off-core checks definition parameters against JSON Schema with it at run time (PROJ-7);
+           test scope here would drop it from the runnable JAR and the image -->
       <groupId>com.networknt</groupId>
       <artifactId>json-schema-validator</artifactId>
-      <scope>test</scope>
+      <scope>runtime</scope>
     </dependency>
     <dependency>
       <groupId>com.nimbusds</groupId>
