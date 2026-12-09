@@ -4,8 +4,11 @@ info:
   summary: Trust policies and fitness decisions of the Open Fitness Framework.
   description: >-
     The OFF Evaluator keeps each organisation's trust policies ("Assessors you trust"), builds
-    evaluation requests from the OFF Catalogue and produces fitness decisions. This version
-    serves the operational endpoints only; the API under /v1/ follows with later features.
+    evaluation requests from the OFF Catalogue and produces fitness decisions. Signed-in calls under
+    /v1/ need a token of the OFF gateway as `Authorization: Bearer <token>`; every call works only on
+    the organisation named in the token. Without a configured gateway, signed-in calls answer 503
+    GATEWAY_NOT_CONFIGURED. Every error is `application/problem+json` (RFC 9457) with a `type` under
+    https://open-fitness-framework.org/ova/problems/ and a stable `code`.
   version: 0.1.0
   license:
     name: Apache License 2.0
@@ -62,10 +65,489 @@ paths:
             application/json:
               schema:
                 type: object
+  /v1/caller:
+    get:
+      operationId: getCaller
+      summary: Check your token
+      description: >-
+        Tells who the OVA sees in your token: `sub`, organisation and the two roles. Works with any
+        valid token, also one without a role, so that a wrong audience, a missing role or an
+        expired token shows up before a real call fails.
+      tags: [Sign-in]
+      responses:
+        "200":
+          description: The token is valid.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Caller"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "503":
+          $ref: "#/components/responses/SignInUnavailable"
+  /v1/policies:
+    get:
+      operationId: listPolicies
+      summary: List your organisation's trust policies
+      description: >-
+        Lists one entry per policy `id` of your organisation ("Assessors you trust"), ordered by
+        `id` (byte order), each with its newest version that is not retired and its number of
+        versions, retired ones included. Needs `ova:evaluate` or `ova:policy-admin`.
+      tags: [Trust policies]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the list; empty when your organisation has no policy.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      operationId: publishPolicy
+      summary: Publish a trust policy version
+      description: >-
+        Stores the body as a new version of your organisation's trust policy, byte for byte. The
+        same bytes again answer 200 with the stored version and store nothing. Needs
+        `ova:policy-admin`.
+      tags: [Trust policies]
+      requestBody:
+        $ref: "#/components/requestBodies/Policy"
+      responses:
+        "201":
+          description: The version is stored.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Location:
+              description: Path of the new version, `/v1/policies/sha256/{hex}`.
+              schema:
+                type: string
+                pattern: "^/v1/policies/sha256/[0-9a-f]{64}$"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyVersion"
+        "200":
+          description: The identical bytes are already stored and not retired; nothing new is stored.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyVersion"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PolicyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/PolicyInvalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/policies/versions:
+    get:
+      operationId: listPolicyVersions
+      summary: List the versions of one trust policy
+      description: >-
+        Lists the versions of the policy with the given `id`, newest first in publication order
+        (never ordered by `version`). An unknown `id` or `version` gives an empty list. Needs
+        `ova:evaluate` or `ova:policy-admin`; the `sub`s of the change records are shown to policy
+        administrators only.
+      tags: [Trust policies]
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: The policy `id`, percent-encoded (e.g. `#`, `?` and `&`); matched exactly.
+          schema:
+            type: string
+        - name: version
+          in: query
+          required: false
+          description: Only this `version`, matched exactly.
+          schema:
+            type: string
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of the list.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyVersionList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/policies/sha256/{hex}:
+    parameters:
+      - $ref: "#/components/parameters/Hex"
+    get:
+      operationId: getPolicyVersion
+      summary: Get the metadata of a trust policy version
+      description: Needs `ova:evaluate` or `ova:policy-admin`.
+      tags: [Trust policies]
+      responses:
+        "200":
+          description: The version's metadata.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyVersion"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "404":
+          $ref: "#/components/responses/PolicyNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/policies/sha256/{hex}/content:
+    parameters:
+      - $ref: "#/components/parameters/Hex"
+    get:
+      operationId: getPolicyContent
+      summary: Get the exact bytes of a trust policy version
+      description: >-
+        Returns the stored bytes byte for byte; their SHA-256 equals `{hex}`. Needs `ova:evaluate`
+        or `ova:policy-admin`.
+      tags: [Trust policies]
+      responses:
+        "200":
+          description: The stored policy.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                description: A TrustPolicy of the OFF specification, exactly as published.
+                type: object
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "404":
+          $ref: "#/components/responses/PolicyNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/policies/sha256/{hex}/retire:
+    parameters:
+      - $ref: "#/components/parameters/Hex"
+    post:
+      operationId: retirePolicyVersion
+      summary: Retire a trust policy version
+      description: >-
+        Retires the version permanently, e.g. after a key leaked; it is then no longer the newest
+        version of its policy and cannot be published again. Retiring again answers 200 with
+        `alreadyRetired` true and changes nothing. Needs `ova:policy-admin`.
+      tags: [Trust policies]
+      responses:
+        "200":
+          description: The version is retired.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetiredPolicyVersion"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "404":
+          $ref: "#/components/responses/PolicyNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/policies/sha256/{hex}/diff:
+    parameters:
+      - $ref: "#/components/parameters/Hex"
+    get:
+      operationId: diffPolicyVersions
+      summary: Compare two stored trust policy versions
+      description: >-
+        Compares the version `{hex}` (old) with the version `to` (new) by meaning. Needs
+        `ova:evaluate` or `ova:policy-admin`.
+      tags: [Trust policies]
+      parameters:
+        - name: to
+          in: query
+          required: true
+          description: SHA-256 of the newer version, 64 lowercase hexadecimal characters.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The changes.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyDiff"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "404":
+          $ref: "#/components/responses/PolicyNotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      operationId: diffPolicyCandidate
+      summary: Compare a stored trust policy version with a candidate
+      description: >-
+        Compares the stored version `{hex}` (old) with the candidate in the body (new), for
+        "Review changes" before publishing. Nothing is stored. Needs `ova:evaluate` or
+        `ova:policy-admin`.
+      tags: [Trust policies]
+      requestBody:
+        $ref: "#/components/requestBodies/Policy"
+      responses:
+        "200":
+          description: The changes.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyDiff"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "404":
+          $ref: "#/components/responses/PolicyNotFound"
+        "413":
+          $ref: "#/components/responses/PolicyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/PolicyInvalid"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 tags:
   - name: Operations
     description: Probes and the API description; public, no sign-in.
+  - name: Sign-in
+    description: Check the token of the OFF gateway.
+  - name: Trust policies
+    description: >-
+      Your organisation's trust policies ("Assessors you trust"): list, read, compare, publish and
+      retire versions. Versions are write-once and named by the SHA-256 of their exact bytes.
+security:
+  - gateway: []
 components:
+  securitySchemes:
+    gateway:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        A token of the OFF gateway (ES256 or RS256), with `iss`, `aud`, `exp`, `sub`, the
+        organisation claim (`org` by default) and optionally the role claim (`roles` by default)
+        holding `ova:evaluate` and/or `ova:policy-admin`.
+  headers:
+    NoStore:
+      description: Every signed-in answer, errors included, is `no-store`.
+      schema:
+        type: string
+        const: no-store
+    RetryAfter:
+      description: Seconds to wait before trying again.
+      schema:
+        type: string
+        pattern: "^[0-9]+$"
+    WwwAuthenticate:
+      description: Always `Bearer`.
+      schema:
+        type: string
+        const: Bearer
+  parameters:
+    Hex:
+      name: hex
+      in: path
+      required: true
+      description: SHA-256 of the version's exact bytes, 64 lowercase hexadecimal characters.
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Most items on the page, from 1 to 1000 (default 100).
+      schema:
+        type: string
+        pattern: "^[0-9]+$"
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: The opaque `next` of the previous page of the same list and query.
+      schema:
+        type: string
+  requestBodies:
+    Policy:
+      required: true
+      description: >-
+        A TrustPolicy of the OFF specification, at most 16 MiB, sent as `application/json`
+        (parameters such as `charset=utf-8` allowed).
+      content:
+        application/json:
+          schema:
+            type: object
+  responses:
+    BadRequest:
+      description: >-
+        INVALID_LIMIT, INVALID_CURSOR, MISSING_PARAMETER or INVALID_DIGEST (`parameter` names
+        where).
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    AuthenticationFailed:
+      description: AUTHENTICATION_FAILED, the same whichever check of the token failed.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        WWW-Authenticate:
+          $ref: "#/components/headers/WwwAuthenticate"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RoleMissing:
+      description: ROLE_MISSING.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PolicyNotFound:
+      description: >-
+        POLICY_NOT_FOUND: your organisation has no version with this digest (also when another
+        organisation has one).
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: >-
+        VERSION_CONFLICT (other bytes under the same `id` and `version`; `storedDigest` names
+        them) or POLICY_VERSION_RETIRED (the bytes are a retired version).
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PolicyTooLarge:
+      description: POLICY_TOO_LARGE; nothing is stored.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnsupportedMediaType:
+      description: UNSUPPORTED_MEDIA_TYPE; nothing is stored.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PolicyInvalid:
+      description: POLICY_INVALID with every violation; no policy content.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    SignInUnavailable:
+      description: >-
+        GATEWAY_NOT_CONFIGURED, or GATEWAY_JWKS_UNAVAILABLE with `Retry-After`.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unavailable:
+      description: >-
+        GATEWAY_NOT_CONFIGURED, or GATEWAY_JWKS_UNAVAILABLE or STORE_UNAVAILABLE with
+        `Retry-After`.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
   schemas:
     ProbeStatus:
       type: object
@@ -76,3 +558,288 @@ components:
           type: string
           enum: [up, down]
           description: "`up` with HTTP 200, `down` with HTTP 503."
+    Caller:
+      type: object
+      required: [sub, organisation, roles]
+      additionalProperties: false
+      properties:
+        sub:
+          type: string
+          minLength: 1
+          maxLength: 255
+        organisation:
+          type: string
+          minLength: 1
+          maxLength: 255
+        roles:
+          type: object
+          required: [evaluate, policyAdmin]
+          additionalProperties: false
+          properties:
+            evaluate:
+              type: boolean
+              description: Holds `ova:evaluate` (list, read and compare policies).
+            policyAdmin:
+              type: boolean
+              description: Holds `ova:policy-admin` (also publish and retire).
+    Digest:
+      type: object
+      required: [algorithm, value]
+      additionalProperties: false
+      properties:
+        algorithm:
+          type: string
+          const: sha-256
+        value:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+    PolicyVersion:
+      type: object
+      required: [id, version, digest, size, kind, addedAt, retired]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: The policy `id`.
+        version:
+          type: string
+        digest:
+          $ref: "#/components/schemas/Digest"
+        size:
+          type: integer
+          minimum: 0
+          maximum: 16777216
+          description: Size of the bytes.
+        kind:
+          type: string
+          enum: [published, generated]
+        addedAt:
+          type: string
+          format: date-time
+        addedBy:
+          type: string
+          description: The `sub` that added it; only for policy administrators.
+        retired:
+          type: boolean
+        retiredAt:
+          type: string
+          format: date-time
+          description: Only for retired versions.
+        retiredBy:
+          type: string
+          description: The `sub` that retired it; only for policy administrators.
+    RetiredPolicyVersion:
+      type: object
+      description: The metadata of the retired version, plus `alreadyRetired`.
+      required: [id, version, digest, size, kind, addedAt, addedBy, retired, retiredAt, retiredBy, alreadyRetired]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        version:
+          type: string
+        digest:
+          $ref: "#/components/schemas/Digest"
+        size:
+          type: integer
+          minimum: 0
+          maximum: 16777216
+        kind:
+          type: string
+          enum: [published, generated]
+        addedAt:
+          type: string
+          format: date-time
+        addedBy:
+          type: string
+        retired:
+          type: boolean
+          const: true
+        retiredAt:
+          type: string
+          format: date-time
+        retiredBy:
+          type: string
+        alreadyRetired:
+          type: boolean
+          description: "`true` if the version was retired before this call; nothing changed."
+    PolicySummary:
+      type: object
+      required: [id, versionCount]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        newest:
+          description: The newest version that is not retired; absent when all are retired.
+          type: object
+          required: [version, digest]
+          additionalProperties: false
+          properties:
+            version:
+              type: string
+            digest:
+              $ref: "#/components/schemas/Digest"
+        versionCount:
+          type: integer
+          minimum: 1
+          description: Number of versions, retired ones included.
+    PolicyList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PolicySummary"
+        next:
+          type: string
+          description: Cursor of the next page; only while more items follow.
+    PolicyVersionList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PolicyVersion"
+        next:
+          type: string
+          description: Cursor of the next page; only while more items follow.
+    PolicyRef:
+      type: object
+      required: [id, digest]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        digest:
+          $ref: "#/components/schemas/Digest"
+    DiffValue:
+      type: object
+      required: [source]
+      additionalProperties: false
+      properties:
+        source:
+          type: string
+          enum: [stated, specification-default, not-set]
+          description: >-
+            Stated in the policy, the specification's default (Section 8.2), or not set (no
+            restriction).
+        value:
+          description: The effective value; absent when not set.
+    PolicyChange:
+      type: object
+      required: [kind, location]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [added, removed, changed, digest-changed]
+        location:
+          type: string
+          description: Where, e.g. `trustedIssuers["https://a.example"].keys["https://a.example#k1"]`.
+        oldValue:
+          $ref: "#/components/schemas/DiffValue"
+        newValue:
+          $ref: "#/components/schemas/DiffValue"
+    PolicyDiff:
+      type: object
+      required: [from, to, samePolicy, digestsEqual, noChangeInContent, changes]
+      additionalProperties: false
+      properties:
+        from:
+          $ref: "#/components/schemas/PolicyRef"
+        to:
+          $ref: "#/components/schemas/PolicyRef"
+        samePolicy:
+          type: boolean
+          description: Both sides have the same policy `id`.
+        digestsEqual:
+          type: boolean
+        noChangeInContent:
+          type: boolean
+          description: The policies mean the same, e.g. differ only in formatting or order.
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/PolicyChange"
+    Violation:
+      type: object
+      required: [pointer, code]
+      additionalProperties: false
+      properties:
+        pointer:
+          type: string
+          description: JSON Pointer of the place, empty for the whole document.
+        code:
+          type: string
+          description: off-core's violation code, e.g. MISSING_MEMBER.
+        position:
+          description: Where in the bytes, for JSON syntax errors.
+          type: object
+          required: [byteOffset, line, column]
+          additionalProperties: false
+          properties:
+            byteOffset:
+              type: integer
+              minimum: 0
+            line:
+              type: integer
+              minimum: 1
+            column:
+              type: integer
+              minimum: 1
+    ProblemCode:
+      type: string
+      description: >-
+        The problem code; the `type` is https://open-fitness-framework.org/ova/problems/ plus the
+        code in kebab case.
+      enum:
+        - AUTHENTICATION_FAILED
+        - GATEWAY_NOT_CONFIGURED
+        - GATEWAY_JWKS_UNAVAILABLE
+        - ROLE_MISSING
+        - POLICY_NOT_FOUND
+        - INVALID_LIMIT
+        - INVALID_CURSOR
+        - MISSING_PARAMETER
+        - INVALID_DIGEST
+        - VERSION_CONFLICT
+        - POLICY_VERSION_RETIRED
+        - POLICY_INVALID
+        - POLICY_TOO_LARGE
+        - UNSUPPORTED_MEDIA_TYPE
+        - STORE_UNAVAILABLE
+        - INTERNAL_ERROR
+    Problem:
+      type: object
+      description: Problem details (RFC 9457). Never contains a token, request body or policy content.
+      required: [type, title, status, detail, code]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          format: uri
+          pattern: "^https://open-fitness-framework\\.org/ova/problems/[a-z-]+$"
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          $ref: "#/components/schemas/ProblemCode"
+        parameter:
+          type: string
+          description: MISSING_PARAMETER and INVALID_DIGEST only, the parameter concerned.
+        storedDigest:
+          $ref: "#/components/schemas/Digest"
+          description: VERSION_CONFLICT only, the digest of the stored bytes.
+        violations:
+          type: array
+          description: POLICY_INVALID only, every violation.
+          items:
+            $ref: "#/components/schemas/Violation"

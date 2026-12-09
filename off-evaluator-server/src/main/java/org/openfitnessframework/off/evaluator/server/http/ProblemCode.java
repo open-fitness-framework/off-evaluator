@@ -1,0 +1,52 @@
+package org.openfitnessframework.off.evaluator.server.http;
+
+import java.util.Locale;
+
+/**
+ * Every problem the API answers with. Status, title and detail live in the catalogue {@code
+ * problems/catalogue.json} in resources; a test checks that both list the same codes, and that
+ * {@code openapi.yaml} does too.
+ */
+public enum ProblemCode {
+  /** 401: the token is missing or refused. */
+  AUTHENTICATION_FAILED,
+  /** 503: no gateway is configured. */
+  GATEWAY_NOT_CONFIGURED,
+  /** 503: no gateway JWKS younger than the maximum age. */
+  GATEWAY_JWKS_UNAVAILABLE,
+  /** 403: the token lacks the role. */
+  ROLE_MISSING,
+  /** 404: the organisation has no such version. */
+  POLICY_NOT_FOUND,
+  /** 400: {@code limit} outside 1 to 1000. */
+  INVALID_LIMIT,
+  /** 400: a damaged cursor, or one of another list or query. */
+  INVALID_CURSOR,
+  /** 400: a required query parameter is missing. */
+  MISSING_PARAMETER,
+  /** 400: a digest is not 64 lowercase hexadecimal characters. */
+  INVALID_DIGEST,
+  /** 409: other bytes under the same policy {@code id} and {@code version}. */
+  VERSION_CONFLICT,
+  /** 409: the bytes are a retired version. */
+  POLICY_VERSION_RETIRED,
+  /** 422: not a valid {@code TrustPolicy}. */
+  POLICY_INVALID,
+  /** 413: the body is larger than 16 MiB. */
+  POLICY_TOO_LARGE,
+  /** 415: the body is not {@code application/json}. */
+  UNSUPPORTED_MEDIA_TYPE,
+  /** 503: the policy store cannot be reached. */
+  STORE_UNAVAILABLE,
+  /** 500: an unexpected error. */
+  INTERNAL_ERROR;
+
+  /**
+   * Returns the code in kebab case, the last segment of the problem type.
+   *
+   * @return e.g. {@code role-missing}
+   */
+  public String kebab() {
+    return name().toLowerCase(Locale.ROOT).replace('_', '-');
+  }
+}

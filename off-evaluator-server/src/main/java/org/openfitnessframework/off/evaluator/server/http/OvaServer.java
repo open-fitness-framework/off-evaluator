@@ -3,10 +3,13 @@ package org.openfitnessframework.off.evaluator.server.http;
 import io.javalin.Javalin;
 import io.javalin.http.Context;
 import io.javalin.http.HttpStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
- * The OVA's HTTP API. Public endpoints so far: {@code /livez} (the process runs), {@code /readyz}
- * (critical dependencies answer) and {@code /openapi.json}. Bodies of the probes carry no details.
+ * The OVA's HTTP API. Public endpoints: {@code /livez} (the process runs), {@code /readyz}
+ * (critical dependencies answer) and {@code /openapi.json}; bodies of the probes carry no details.
+ * The signed-in API under {@code /v1/} comes from {@link SignedInApi}.
  */
 public final class OvaServer {
 
@@ -14,10 +17,16 @@ public final class OvaServer {
   static final String UP = "{\"status\":\"up\"}";
   static final String DOWN = "{\"status\":\"down\"}";
 
+  /** Largest request header block; a token may have a header of 8 KiB, base64url-encoded. */
+  static final int REQUEST_HEADER_BYTES = 32 * 1024;
+
+  private static final Logger LOG = LoggerFactory.getLogger(OvaServer.class);
+
   private OvaServer() {}
 
   /**
-   * Creates the server without starting it.
+   * Creates the server without a gateway: every signed-in endpoint answers {@code 503
+   * GATEWAY_NOT_CONFIGURED}.
    *
    * @param port TCP port, {@code 0} for any free port
    * @param readiness check behind {@code /readyz}
@@ -25,16 +34,40 @@ public final class OvaServer {
    * @return the configured server
    */
   public static Javalin create(int port, ReadinessCheck readiness, byte[] openApiJson) {
+    return create(
+        port, readiness, openApiJson, new SignedInApi(null, null, ProblemCatalogue.load()));
+  }
+
+  /**
+   * Creates the server without starting it.
+   *
+   * @param port TCP port, {@code 0} for any free port
+   * @param readiness check behind {@code /readyz}
+   * @param openApiJson the OpenAPI document as JSON
+   * @param api the signed-in API
+   * @return the configured server
+   */
+  public static Javalin create(
+      int port, ReadinessCheck readiness, byte[] openApiJson, SignedInApi api) {
     byte[] document = openApiJson.clone();
     return Javalin.create(config -> {
       config.startup.showJavalinBanner = false;
       config.startup.showOldJavalinVersionWarning = false;
       config.concurrency.useVirtualThreads = true;
       config.jetty.port = port;
+      config.jetty.modifyHttpConfiguration(http -> http.setRequestHeaderSize(REQUEST_HEADER_BYTES));
       config.routes.get("/livez", ctx -> probe(ctx, true));
       config.routes.get("/readyz", ctx -> probe(ctx, readiness.isReady()));
       config.routes.get(
           "/openapi.json", ctx -> ctx.status(HttpStatus.OK).contentType(JSON).result(document));
+      api.register(config.routes);
+      config.routes.exception(
+          Exception.class,
+          (e, ctx) -> {
+            // only the type: messages can quote request content
+            LOG.error("unexpected error in {}: {}", ctx.method(), e.getClass().getName());
+            api.internalError(ctx);
+          });
     });
   }
 
