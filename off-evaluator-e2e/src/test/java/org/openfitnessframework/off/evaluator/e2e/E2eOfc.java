@@ -48,6 +48,16 @@ final class E2eOfc {
             exchange.close();
           });
       server.createContext("/ofc/artifacts/sha256/", E2eOfc::artifact);
+      // the issuer directory (PROJ-8): the stand-in lists no issuer
+      byte[] noIssuers = "{\"items\":[]}".getBytes(StandardCharsets.UTF_8);
+      server.createContext(
+          "/ofc/v1/issuers",
+          exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, noIssuers.length);
+            exchange.getResponseBody().write(noIssuers);
+            exchange.close();
+          });
       server.setExecutor(executor);
       server.start();
     } catch (IOException e) {

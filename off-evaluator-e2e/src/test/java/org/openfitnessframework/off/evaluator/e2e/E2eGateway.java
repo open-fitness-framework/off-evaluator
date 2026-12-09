@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -44,7 +45,16 @@ final class E2eGateway {
   static final String EC_KID = "e2e-ec-1";
   static final String RSA_KID = "e2e-rsa-1";
 
+  /**
+   * Base of the issuer JWKS the E2E run serves for policy drafts (PROJ-8), as the OVA reaches it
+   * ({@code E2E_ISSUER_FILES} for a local run without the test host names).
+   */
+  static final String ISSUER_FILES =
+      Objects.requireNonNullElse(
+          System.getenv("E2E_ISSUER_FILES"), "http://e2e-gateway.test:18443/issuers/");
+
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final Map<String, byte[]> FILES = new ConcurrentHashMap<>();
   private static @Nullable E2eGateway instance;
 
   private final ECKey ecKey;
@@ -74,10 +84,38 @@ final class E2eGateway {
             exchange.getResponseBody().write(jwks);
             exchange.close();
           });
+      server.createContext(
+          "/issuers/",
+          exchange -> {
+            try (exchange) {
+              String path = exchange.getRequestURI().getRawPath();
+              byte[] body = FILES.get(path.substring("/issuers/".length()));
+              if (body == null) {
+                exchange.sendResponseHeaders(404, -1);
+                return;
+              }
+              exchange.getResponseHeaders().add("Content-Type", "application/json");
+              exchange.sendResponseHeaders(200, body.length);
+              exchange.getResponseBody().write(body);
+            }
+          });
       server.start();
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * Serves a file for policy drafts at {@code <ISSUER_FILES><name>}.
+   *
+   * @param name the file name
+   * @param body the content, e.g. a JWKS of keys generated at test time
+   * @return the URL as the OVA reaches it
+   */
+  static String serveIssuerFile(String name, String body) {
+    get();
+    FILES.put(name, body.getBytes(StandardCharsets.UTF_8));
+    return ISSUER_FILES + name;
   }
 
   /** The gateway, started on first use and kept for the whole test run. */
