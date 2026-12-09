@@ -16,7 +16,9 @@ import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.JdbiException;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.evaluator.policy.AddResult;
+import org.openfitnessframework.off.evaluator.policy.Page;
 import org.openfitnessframework.off.evaluator.policy.PolicyKind;
+import org.openfitnessframework.off.evaluator.policy.PolicySummary;
 import org.openfitnessframework.off.evaluator.policy.PolicyVersion;
 import org.openfitnessframework.off.evaluator.policy.Pseudonymisation;
 import org.openfitnessframework.off.evaluator.policy.RetireResult;
@@ -39,6 +41,15 @@ public final class PolicyRepository {
           + " FROM policy_version v"
           + " JOIN policy_change a ON a.version_seq = v.seq AND a.action <> 'retired'"
           + " LEFT JOIN policy_change r ON r.version_seq = v.seq AND r.action = 'retired'";
+
+  static final String VERSION_BY_DIGEST =
+      SELECT_VERSION + " WHERE v.organisation = :org AND v.digest = :digest ORDER BY v.seq LIMIT 1";
+
+  static final String READ_BY_DIGEST =
+      "SELECT v.content, x.* FROM policy_version v JOIN ("
+          + SELECT_VERSION
+          + " WHERE v.organisation = :org AND v.digest = :digest"
+          + ") x ON x.seq = v.seq ORDER BY v.seq LIMIT 1";
 
   private final Jdbi jdbi;
 
@@ -167,6 +178,110 @@ public final class PolicyRepository {
                 .bind("policyId", policyId)
                 .map((rs, ctx) -> version(rs))
                 .findOne()));
+  }
+
+  /**
+   * Finds a version by digest alone; within an organisation the digest identifies one version,
+   * because the policy {@code id} is part of the bytes.
+   *
+   * @param organisation the organisation
+   * @param digest SHA-256 of the bytes, lower-case hex
+   * @return the version, empty if the organisation has no such version
+   */
+  public Optional<PolicyVersion> versionByDigest(String organisation, String digest) {
+    return run(() ->
+        jdbi.withHandle(h ->
+            h.createQuery(VERSION_BY_DIGEST)
+                .bind("org", organisation)
+                .bind("digest", digest)
+                .map((rs, ctx) -> version(rs))
+                .findOne()));
+  }
+
+  /**
+   * Reads a version with its bytes by digest alone.
+   *
+   * @param organisation the organisation
+   * @param digest SHA-256 of the bytes, lower-case hex
+   * @return the version, empty if the organisation has no such version
+   */
+  public Optional<StoredPolicy> readByDigest(String organisation, String digest) {
+    return run(() ->
+        jdbi.withHandle(h ->
+            h.createQuery(READ_BY_DIGEST)
+                .bind("org", organisation)
+                .bind("digest", digest)
+                .map((rs, ctx) -> new StoredPolicy(version(rs), rs.getBytes("content")))
+                .findOne()));
+  }
+
+  /**
+   * Lists one page of the organisation's policies, one entry per policy {@code id} in byte order.
+   * The ids are found by skipping from one id to the next in the index, so the cost depends on the
+   * page size, not on the number of versions.
+   *
+   * @param organisation the organisation
+   * @param afterPolicyId the last policy {@code id} of the previous page, {@code null} for the
+   *     first
+   * @param limit most entries on the page
+   * @return the page; its key is the last policy {@code id} when more policies follow
+   */
+  public Page<PolicySummary, String> policies(
+      String organisation, @Nullable String afterPolicyId, int limit) {
+    String sql = policiesSql(afterPolicyId != null);
+    List<PolicySummary> rows =
+        run(() ->
+            jdbi.withHandle(h -> {
+              var query = h.createQuery(sql).bind("org", organisation).bind("fetch", limit + 1);
+              if (afterPolicyId != null) {
+                query.bind("after", afterPolicyId);
+              }
+              return query.map((rs, ctx) -> summary(rs)).list();
+            }));
+    if (rows.size() <= limit) {
+      return new Page<>(rows, null);
+    }
+    List<PolicySummary> page = rows.subList(0, limit);
+    return new Page<>(page, page.get(limit - 1).policyId());
+  }
+
+  /**
+   * Lists one page of a policy's versions, newest first in publication order.
+   *
+   * @param organisation the organisation
+   * @param policyId the policy {@code id}
+   * @param version only this {@code version}, or {@code null} for all
+   * @param beforePosition the publication number of the last version of the previous page, {@code
+   *     null} for the first page
+   * @param limit most versions on the page
+   * @return the page; its key is the publication number of the last version when more follow
+   */
+  public Page<PolicyVersion, Long> versionsOf(
+      String organisation,
+      String policyId,
+      @Nullable String version,
+      @Nullable Long beforePosition,
+      int limit) {
+    String sql = versionsSql(version != null, beforePosition != null);
+    List<Map.Entry<Long, PolicyVersion>> rows =
+        run(() ->
+            jdbi.withHandle(h -> {
+              var query =
+                  h.createQuery(sql)
+                      .bind("org", organisation)
+                      .bind("policyId", policyId)
+                      .bind("fetch", limit + 1);
+              if (version != null) {
+                query.bind("version", version);
+              }
+              if (beforePosition != null) {
+                query.bind("before", beforePosition.longValue());
+              }
+              return query.map((rs, ctx) -> Map.entry(rs.getLong("seq"), version(rs))).list();
+            }));
+    List<PolicyVersion> versions = rows.stream().limit(limit).map(Map.Entry::getValue).toList();
+    Long next = rows.size() > limit ? rows.get(limit - 1).getKey() : null;
+    return new Page<>(versions, next);
   }
 
   /**
@@ -308,6 +423,51 @@ public final class PolicyRepository {
         instant(rs, "added_at"),
         rs.getString("added_by"),
         retirement);
+  }
+
+  /**
+   * The SQL of a page of policies: a recursive "skip to the next id" scan over the byte-order
+   * index, then the count and the newest version that is not retired per id.
+   */
+  static String policiesSql(boolean after) {
+    String first =
+        "SELECT policy_id FROM policy_version WHERE organisation = :org"
+            + (after ? " AND policy_id COLLATE \"C\" > :after" : "")
+            + " ORDER BY policy_id COLLATE \"C\" LIMIT 1";
+    return "WITH RECURSIVE ids(policy_id) AS (("
+        + first
+        + ") UNION ALL SELECT (SELECT p.policy_id FROM policy_version p"
+        + " WHERE p.organisation = :org AND p.policy_id COLLATE \"C\" > ids.policy_id"
+        + " ORDER BY p.policy_id COLLATE \"C\" LIMIT 1)"
+        + " FROM ids WHERE ids.policy_id IS NOT NULL)"
+        + " SELECT i.policy_id,"
+        + " (SELECT count(*) FROM policy_version c"
+        + " WHERE c.organisation = :org AND c.policy_id = i.policy_id) AS version_count,"
+        + " n.version AS newest_version, n.digest AS newest_digest"
+        + " FROM (SELECT policy_id FROM ids WHERE policy_id IS NOT NULL LIMIT :fetch) i"
+        + " LEFT JOIN LATERAL (SELECT l.version, l.digest FROM policy_version l"
+        + " WHERE l.organisation = :org AND l.policy_id = i.policy_id AND NOT l.retired"
+        + " ORDER BY l.seq DESC LIMIT 1) n ON true"
+        + " ORDER BY i.policy_id COLLATE \"C\"";
+  }
+
+  /** The SQL of a page of a policy's versions, newest first. */
+  static String versionsSql(boolean version, boolean before) {
+    return SELECT_VERSION
+        + " WHERE v.organisation = :org AND v.policy_id = :policyId"
+        + (version ? " AND v.version = :version" : "")
+        + (before ? " AND v.seq < :before" : "")
+        + " ORDER BY v.seq DESC LIMIT :fetch";
+  }
+
+  private static PolicySummary summary(ResultSet rs) throws SQLException {
+    @Nullable String newestVersion = rs.getString("newest_version");
+    @Nullable String newestDigest = rs.getString("newest_digest");
+    PolicySummary.Newest newest =
+        newestVersion == null || newestDigest == null
+            ? null
+            : new PolicySummary.Newest(newestVersion, newestDigest);
+    return new PolicySummary(rs.getString("policy_id"), newest, rs.getLong("version_count"));
   }
 
   private static Instant instant(ResultSet rs, String column) throws SQLException {
