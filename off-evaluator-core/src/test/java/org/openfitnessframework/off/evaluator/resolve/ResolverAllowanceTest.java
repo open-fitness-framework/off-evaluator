@@ -133,4 +133,63 @@ class ResolverAllowanceTest {
 
     assertThat(allowance.held).hasValue(profile.length + policy.length);
   }
+
+  // PROJ-7, AC-47: over the total, the resolution ends with RESOURCE_LIMIT and never waits for room
+  @Test
+  void overTheTotalTheResolutionDoesNotWaitForRoom() {
+    byte[] large = new byte[3 * 1024 * 1024];
+    java.util.Arrays.fill(large, (byte) 'x');
+    ofc.artifact("/", profile);
+    ofc.artifact("/", large);
+    long total = 1024 * 1024;
+    Resolver resolver =
+        new Resolver(
+            settings(ofc.base("ofc.test"), List.of(), List.of()),
+            RULES,
+            LOOPBACK,
+            (organisation, ref) -> Optional.of(policy),
+            Clock.systemUTC(),
+            total);
+    // an instance budget with room for the total and its slack, then none
+    long room = total + Resolver.RESERVE_SLACK + 256 * 1024;
+    Allowance budget =
+        new Allowance() {
+          private final AtomicLong held = new AtomicLong();
+
+          @Override
+          public void take(long bytes) throws InterruptedException {
+            if (held.addAndGet(bytes) > room) {
+              Thread.sleep(60_000);
+            }
+          }
+
+          @Override
+          public void give(long bytes) {
+            held.addAndGet(-bytes);
+          }
+        };
+
+    long start = System.nanoTime();
+    ResolveResult result =
+        resolver.resolve("org", List.of(), pinned(ref("https://r.test/large", large)), budget);
+
+    assertThat(result).isEqualTo(new ResolveResult.ResourceLimit(ResolveResult.Limit.TOTAL_BYTES));
+    assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
+        .isLessThan(java.time.Duration.ofSeconds(20));
+  }
+
+  @Test
+  void theTotalMustBeWithinOffCoresLimit() {
+    for (long total : new long[] {0, Resolver.MAX_TOTAL_BYTES + 1}) {
+      assertThatThrownBy(() ->
+              new Resolver(
+                  settings(null, List.of(), List.of()),
+                  RULES,
+                  LOOPBACK,
+                  null,
+                  Clock.systemUTC(),
+                  total))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+  }
 }

@@ -442,6 +442,40 @@ class EvaluationServiceTest {
         .getBytes(StandardCharsets.UTF_8);
   }
 
+  // AC-47: the configured total applies to the resolution, before off-core
+  @Test
+  void overTheConfiguredTotalGivesResourceLimit() {
+    store(ORG, appendix.policy, false);
+    byte[] report = appendix.report("https://validator.example/reports/r1");
+    ArtifactRef reportRef = Appendix.ref("https://validator.example/reports/r1.jwt", report);
+    byte[] request = appendix.request(appendix.policyRef(), List.of(reportRef));
+    long total = appendix.profile.length + appendix.policy.length + report.length - 1L;
+    Resolver resolver =
+        new Resolver(
+            ResolverSettings.offline(),
+            FetchRules.of(List.of(), List.of()),
+            HostResolver.SYSTEM,
+            source,
+            CLOCK,
+            total);
+    EvaluationService service =
+        new EvaluationService(resolver, authority, definitions, IDENTITY, CLOCK, UUID::randomUUID);
+
+    EvaluationResult.Decided result =
+        decided(
+            service.evaluate(
+                new EvaluationInput(request, List.of(appendix.profile, report), ORG, null),
+                Allowance.NONE));
+
+    assertThat(result.decision().errors())
+        .singleElement()
+        .satisfies(e -> {
+          assertThat(e.code()).isEqualTo("RESOURCE_LIMIT");
+          assertThat(e.message()).contains(Long.toString(total));
+        });
+    assertThat(result.record().resolution()).isNull();
+  }
+
   @Test
   void resolutionDeadlineGivesResourceLimit() {
     store(ORG, appendix.policy, false);

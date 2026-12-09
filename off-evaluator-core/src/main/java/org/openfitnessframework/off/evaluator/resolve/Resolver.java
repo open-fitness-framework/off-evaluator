@@ -57,8 +57,17 @@ public final class Resolver {
   /** Largest artifact: 16 MiB (off-core's limit per artifact). */
   public static final int MAX_ARTIFACT_BYTES = 16 * 1024 * 1024;
 
-  /** Most bytes of all resolved artifacts of one evaluation: 256 MiB (off-core's total). */
+  /**
+   * Most bytes of all resolved artifacts of one evaluation that may be configured: 256 MiB
+   * (off-core's own total). Also the total of a resolver created without one.
+   */
   public static final long MAX_TOTAL_BYTES = 256L * 1024 * 1024;
+
+  /**
+   * Bytes a resolution may take beyond its total before {@link TotalGuard} ends it: each fetch
+   * reserves up to 64 KiB ahead of the bytes it has read.
+   */
+  static final long RESERVE_SLACK = 16L * 64 * 1024;
 
   /** Most fetches at the same time for one evaluation. */
   public static final int FETCHES_PER_EVALUATION = 16;
@@ -122,7 +131,19 @@ public final class Resolver {
     this(settings, rules, hostResolver, policies, clock, MAX_TOTAL_BYTES);
   }
 
-  Resolver(
+  /**
+   * Creates the resolver with a total for all artifacts of one evaluation ({@code
+   * OVA_EVALUATION_MAX_TOTAL_BYTES}, PROJ-7, AC-47).
+   *
+   * @param settings sources and limits
+   * @param rules the fetch rules (allowlist, extra CA certificates)
+   * @param hostResolver resolves host names for the fetcher
+   * @param policies the only source of trust policies; {@code null} if there is none
+   * @param clock decides the deadline
+   * @param maxTotalBytes most bytes of all resolved artifacts of one evaluation, greater than zero
+   *     and at most {@link #MAX_TOTAL_BYTES}
+   */
+  public Resolver(
       ResolverSettings settings,
       FetchRules rules,
       HostResolver hostResolver,
@@ -143,7 +164,19 @@ public final class Resolver {
             : null;
     this.cache = new ArtifactCache(settings.cacheBytes());
     this.instancePermits = new Semaphore(settings.parallelism(), true);
+    if (maxTotalBytes <= 0 || maxTotalBytes > MAX_TOTAL_BYTES) {
+      throw new IllegalArgumentException("maxTotalBytes out of range");
+    }
     this.maxTotalBytes = maxTotalBytes;
+  }
+
+  /**
+   * The total for all resolved artifacts of one evaluation.
+   *
+   * @return bytes
+   */
+  public long maxTotalBytes() {
+    return maxTotalBytes;
   }
 
   /**
@@ -200,11 +233,12 @@ public final class Resolver {
     }
 
     Semaphore evaluationPermits = new Semaphore(FETCHES_PER_EVALUATION, true);
+    TotalGuard guard = new TotalGuard(allowance, maxTotalBytes + RESERVE_SLACK);
     ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     try {
       CompletionService<Walk> completion = new ExecutorCompletionService<>(executor);
       for (Task task : tasks) {
-        completion.submit(() -> walk(task, organisation, files, evaluationPermits, allowance));
+        completion.submit(() -> walk(task, organisation, files, evaluationPermits, guard));
       }
       Map<Task, Walk> walks = new HashMap<>();
       Map<ArtifactRef, byte[]> resolved = new LinkedHashMap<>();
@@ -223,11 +257,14 @@ public final class Resolver {
         if (bytes != null) {
           if (resolved.putIfAbsent(walk.task().ref(), bytes) == null) {
             total += bytes.length;
+            if (!walk.counted()) {
+              guard.held(bytes.length);
+            }
             if (total > maxTotalBytes) {
               return new ResolveResult.ResourceLimit(ResolveResult.Limit.TOTAL_BYTES);
             }
           } else if (walk.counted()) {
-            allowance.give(bytes.length);
+            guard.give(bytes.length);
           }
         }
       }
@@ -235,6 +272,8 @@ public final class Resolver {
         return new ResolveResult.ResourceLimit(ResolveResult.Limit.DEADLINE);
       }
       return completed(order, walks, files, resolved);
+    } catch (TotalGuard.Exceeded e) {
+      return new ResolveResult.ResourceLimit(ResolveResult.Limit.TOTAL_BYTES);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return new ResolveResult.ResourceLimit(ResolveResult.Limit.DEADLINE);

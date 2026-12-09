@@ -231,16 +231,24 @@ class EvaluationE2eTest {
     assertThat(took).as("answered in " + took).isLessThan(Duration.ofSeconds(10));
   }
 
+  /**
+   * AC-42, AC-47: 8 evaluations of about 60 MiB of trusted reports and one of about 105 MiB, over
+   * the default total of 64 MiB, sent together. The large one is sent a moment before the others,
+   * so it is the oldest in the byte budget's order of arrival and never waits behind them; it must
+   * end with the {@code RESOURCE_LIMIT} decision, never with {@code 503}.
+   */
   @Test
   void ac42ConcurrentLargeEvaluationsStayWithinMemory() throws Exception {
     List<String> refs = new ArrayList<>();
-    for (int i = 0; i < 13; i++) {
+    for (int i = 0; i < 7; i++) {
       String id = REPORTS + "large-" + UUID.randomUUID();
-      byte[] report = appendix.largeReport(id, 16 * 1024 * 1024 - 4096, appendix.signer);
-      assertThat(report.length).isBetween(15 * 1024 * 1024, 16 * 1024 * 1024);
+      byte[] report = appendix.largeReport(id, 15 * 1024 * 1024, appendix.signer);
+      assertThat(report.length).isBetween(14 * 1024 * 1024, 16 * 1024 * 1024);
       refs.add(E2eAppendix.ref(id, E2eOfc.put(report)));
     }
-    byte[] request = E2eAppendix.request(policyHex, profileHex, refs);
+    // 4 reports of 15 MiB: about 60 MiB, within the total; 7 reports: about 105 MiB, over it
+    byte[] request = E2eAppendix.request(policyHex, profileHex, refs.subList(0, 4));
+    byte[] overTheTotal = E2eAppendix.request(policyHex, profileHex, refs);
 
     AtomicBoolean running = new AtomicBoolean(true);
     AtomicInteger livezChecks = new AtomicInteger();
@@ -267,8 +275,14 @@ class EvaluationE2eTest {
             });
 
     List<E2eClient.Answer> answers = new ArrayList<>();
-    ExecutorService pool = Executors.newFixedThreadPool(8);
+    E2eClient.Answer large;
+    ExecutorService pool = Executors.newFixedThreadPool(9);
     try {
+      Future<E2eClient.Answer> largeCall =
+          pool.submit(() ->
+              E2eClient.post(
+                  EVALUATIONS, EVALUATIONS, evaluator, "application/json", overTheTotal));
+      Thread.sleep(300);
       List<Future<E2eClient.Answer>> calls = new ArrayList<>();
       for (int i = 0; i < 8; i++) {
         calls.add(
@@ -278,6 +292,7 @@ class EvaluationE2eTest {
       for (Future<E2eClient.Answer> call : calls) {
         answers.add(call.get(5, TimeUnit.MINUTES));
       }
+      large = largeCall.get(5, TimeUnit.MINUTES);
     } finally {
       pool.shutdownNow();
       running.set(false);
@@ -288,7 +303,7 @@ class EvaluationE2eTest {
     for (E2eClient.Answer answer : answers) {
       if (answer.status() == 200) {
         decided++;
-        assertThat(answer.json().path("decision").path("evaluationStatus").asString()).isNotBlank();
+        assertThat(answer.json().path("decision").path("result").asString()).isEqualTo("FIT");
       } else {
         assertThat(answer.status()).as(text(answer.bytes())).isEqualTo(503);
         assertThat(answer.code()).isEqualTo("EVALUATION_CAPACITY");
@@ -296,6 +311,11 @@ class EvaluationE2eTest {
       }
     }
     assertThat(decided).as("at least one evaluation decided").isPositive();
+    assertThat(large.status()).as(text(large.bytes())).isEqualTo(200);
+    JsonNode limited = large.json().path("decision");
+    assertThat(limited.path("evaluationStatus").asString()).isEqualTo("error");
+    assertThat(limited.path("errors").toString()).contains("RESOURCE_LIMIT");
+    assertThat(large.json().path("record").path("resolution").isNull()).isTrue();
     assertThat(livezFailure.get()).as("/livez throughout").isNull();
     assertThat(livezChecks.get()).isPositive();
     assertThat(E2eClient.get("/livez", "/livez", null).status()).isEqualTo(200);

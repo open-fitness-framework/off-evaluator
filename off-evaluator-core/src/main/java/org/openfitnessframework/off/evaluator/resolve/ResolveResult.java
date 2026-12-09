@@ -33,7 +33,7 @@ public sealed interface ResolveResult {
 
   /** The limits that end a resolution. */
   enum Limit {
-    /** The resolved artifacts exceed 256 MiB in all (AC-23). */
+    /** The resolved artifacts exceed the total of the evaluation (PROJ-6 AC-23, PROJ-7 AC-47). */
     TOTAL_BYTES,
     /** The resolution took longer than {@code OVA_RESOLVE_DEADLINE} (AC-24). */
     DEADLINE
