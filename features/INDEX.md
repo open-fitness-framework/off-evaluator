@@ -8,7 +8,7 @@ Next free ID: PROJ-15
 |----|---------|------|--------|--------|
 | PROJ-1 | Conventions check | Platform | Done | [PROJ-1-conventions-check](PROJ-1-conventions-check/) |
 | PROJ-2 | CI and test environment (Java 21/25 through factory-pipelines v0.4.0, image, PostgreSQL in compose, minimal `serve` and `migrate`) | Platform | Done | [PROJ-2-ci-test](PROJ-2-ci-test/) |
-| PROJ-3 | Health check (`db`, `gateway-jwks`, `ofc`) | Platform | Planned | [PROJ-3-health-check](PROJ-3-health-check/) |
+| PROJ-3 | Health check (`db`, `gateway-jwks`, `ofc`) | Platform | Done | [PROJ-3-health-check](PROJ-3-health-check/) |
 | PROJ-4 | Trust policy store: PostgreSQL schema, write-once versions per organisation, change records outside the policy, validation with off-core, permanent retiring of a version, diff between versions, operator command to pseudonymise a `sub` | Product | Done | [PROJ-4-policy-store](PROJ-4-policy-store/) |
 | PROJ-5 | Gateway authentication and policy administration API: gateway JWT and JWKS, `org` and the roles `ova:evaluate` and `ova:policy-admin`, `GET /v1/caller`, list, read, diff, publish and retire policy versions under `/v1/`, the one Section 13 fetcher (first used for the gateway JWKS) | Product | Done | [PROJ-5-gateway-policy-api](PROJ-5-gateway-policy-api/) |
 | PROJ-6 | Resolvers and retrieval controls: supplied files, policy store (policies only), OFC and mirrors by digest (`artifacts/sha256/…`), `id` locations under configured prefixes, no redirects, through the Section 13 fetcher of PROJ-5, `410` noted, resolution record, limits and deadline, bounded cache by digest | Product | Done | [PROJ-6-resolvers](PROJ-6-resolvers/) |
