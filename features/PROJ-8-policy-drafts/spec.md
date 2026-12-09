@@ -42,9 +42,9 @@
 
 ### Keys
 - [ ] AC-8: Given `from: jwks`, then the OVA fetches the JWKS at `url`, or at the issuer URI when `url` is absent, each without its fragment.
-- [ ] AC-9: Given `from: ofc` and `OVA_OFC_BASE_URL` set, then the OVA asks `<OVA_OFC_BASE_URL>v1/issuers?issuer=<issuer URI, percent-encoded>`; when the directory lists the issuer, it fetches the JWKS at the issuer URI without its fragment. The directory's `jwksUrl` is never followed.
+- [ ] AC-9: Given `from: ofc` and `OVA_OFC_BASE_URL` set, then the OVA asks `<OVA_OFC_BASE_URL>v1/issuers?issuer=<issuer URI, percent-encoded>`; when the directory lists the issuer (the answer is a JSON object whose `items` array holds the issuer's entry, with `kids`, each item having a `kid`, and `kidsTruncated`), it fetches the JWKS at the issuer URI without its fragment. The directory's `jwksUrl` is never followed.
 - [ ] AC-10: Given `from: base`, then the issuer's `keys` are taken exactly as pinned in the base version, and nothing is fetched for it.
-- [ ] AC-11: Given a fetched JWKS, then a key is usable when it is a public EC key on P-256 (`kty` `EC`, `crv` `P-256`, `x` and `y`), has a `kid`, has no `alg` or `alg` `ES256`, and has no `use` or `use` `sig`. Every other key is left out with a note (AC-17).
+- [ ] AC-11: Given a fetched JWKS, then a key is usable when it is a public EC key on P-256 (`kty` `EC`, `crv` `P-256`, `x` and `y` that off-core accepts as a P-256 public key), has a `kid`, its `kid` is an absolute `https` URI (a fragment is allowed; off-core accepts only such key ids in a policy), it has no `alg` or `alg` `ES256`, and no `use` or `use` `sig`. Every other key is left out with a note (AC-17).
 - [ ] AC-12: Given the usable keys of an issuer, then without `kids` all of them are taken, and with `kids` exactly the listed ones; each becomes a policy key with `id` = the `kid`, `algorithm` `ES256` and `key` reduced to `kty`, `crv`, `x` and `y`, in JWKS order.
 
 ### The draft
@@ -55,7 +55,7 @@
 
 ### Notes
 - [ ] AC-17: Given a draft, then `notes` lists, each with `issuer` and `code`, and `kid`, `position` or `definition` where it applies:
-  - `KEY_NOT_P256`, `KEY_WITHOUT_KID`, `KEY_ALG_NOT_ES256`, `KEY_USE_NOT_SIG` for a key left out (one note per key, for the first rule of AC-11 it breaks, in that order), with its `kid`, or for a key without one its `position` in the JWKS `keys` array (from 0);
+  - `KEY_NOT_P256`, `KEY_WITHOUT_KID`, `KEY_KID_NOT_HTTPS`, `KEY_ALG_NOT_ES256`, `KEY_USE_NOT_SIG` for a key left out (one note per key, for the first rule of AC-11 it breaks, in that order), with its `kid`, or for a key without one its `position` in the JWKS `keys` array (from 0);
   - `KEY_NOT_SEEN_IN_OFC` for a key taken for a `from: ofc` issuer whose `kid` is not in the directory's `kids`, unless the directory says `kidsTruncated`;
   - `DEFINITION_NOT_SUPPORTED` for an allowed definition that is not among this OVA's supported definitions (PROJ-7);
   - `VERSION_IN_USE` (without `issuer`) when the caller's organisation already stores a version with the draft's `id` and `version`, retired or not.
@@ -65,7 +65,7 @@
 - [ ] AC-19: Given any issuer cannot be completed, then the answer is `422 DRAFT_FAILED` with `issues`: every issue of every issuer at once, each with `issuer` and `code`, and no draft. Codes:
   - `JWKS_UNAVAILABLE` with `cause` (`timeout`, `connection`, `refused`, or `status` with the HTTP status as an integer);
   - `JWKS_TOO_LARGE` (more than 256 KiB), `JWKS_INVALID` (not a JSON object with a `keys` array), `JWKS_PRIVATE_KEY` (any key has a private member such as `d`; the whole JWKS is refused);
-  - `NO_USABLE_KEY` (no usable key left), `KID_NOT_FOUND` with `kid` (a listed `kid` that is not among the usable keys), `DUPLICATE_KID` with `kid` (two usable keys with the same `kid`);
+  - `NO_USABLE_KEY` (no usable key left), `KID_NOT_FOUND` with `kid` (a listed `kid` that is not among the usable keys), `DUPLICATE_KID` with `kid` (a `kid` the draft would take twice, because off-core requires every key id to occur once in a policy: twice in one JWKS, for two issuers, or once fetched and once kept from the base; reported for each issuer concerned);
   - `OFC_NOT_CONFIGURED`, `OFC_UNAVAILABLE` (with `cause` as above, or an answer that is not the directory's JSON), `NOT_IN_OFC_DIRECTORY`;
   - `NOT_IN_BASE` (a `from: base` issuer that the base does not have).
 - [ ] AC-20: Given the policy store cannot be reached while a draft needs it (the base, `VERSION_IN_USE`), then the answer is `503 STORE_UNAVAILABLE` with `Retry-After`.
@@ -79,11 +79,11 @@
 ### Logging, API description and tests
 - [ ] AC-25: Given a draft, then the OVA logs one line per fetch (source `jwks` or `ofc-directory`, scheme, host, path, answer, duration in milliseconds) and one line per call (number of issuers, keys taken, notes, the outcome or problem code). No line holds a query string, a key, a token, the organisation or request content.
 - [ ] AC-26: Given `openapi.yaml`, then it describes `POST /v1/policies/drafts` with its request, the `200` answer with `policy`, `notes` and `diff`, every note and issue code, and every problem; its description says that a draft is not trusted until an administrator publishes it, and that fetching or listing a key implies no trust. The new problem codes (`DRAFT_REQUEST_INVALID`, `DRAFT_TOO_LARGE`, `DRAFT_FAILED`) are in the problem catalogue.
-- [ ] AC-27: Given the E2E tests in CI, with issuer keys (EC P-256 and one RSA key) generated at test time and served as JWKS by the E2E run, and the stub OFC (`e2e-ofc.test`) answering `v1/issuers`, then they cover: a draft from `jwks` with notes for the RSA key; a draft from `ofc` with `KEY_NOT_SEEN_IN_OFC`; a draft with a base that keeps one issuer `from: base`, removes another and shows the diff; publishing the draft unchanged with `POST /v1/policies`; `DRAFT_FAILED` for an unreachable JWKS and a JWKS with a private key; `400`, `403`, `404`, `413` and `415`. Every response is validated against `openapi.yaml`.
+- [ ] AC-27: Given the E2E tests in CI, with issuer keys (EC P-256 with `https` `kid`s, and one RSA key) generated at test time and served as JWKS over `http` by the E2E run on an allowlisted host (drafts name it as `url`), and the stub OFC (`e2e-ofc.test`) answering `v1/issuers`, then they cover: a draft from `jwks` with a note for the RSA key; `from: ofc` for an issuer the directory does not list (`NOT_IN_OFC_DIRECTORY`); a draft with a base that keeps one issuer `from: base`, removes another and shows the diff; publishing the draft unchanged with `POST /v1/policies`; `DRAFT_FAILED` for an unreachable JWKS and a JWKS with a private key; `400`, `403`, `404`, `413` and `415`. Every response is validated against `openapi.yaml`. A draft `from: ofc` for a listed issuer, which fetches its JWKS at the `https` issuer URI, is covered by the server's integration tests instead, against an in-process TLS stub whose certificate and CA are generated at test time and given as `OVA_FETCH_CA_FILE`, including `KEY_NOT_SEEN_IN_OFC` and the `kidsTruncated` case.
 
 ## Edge Cases
 - EC-1: The JWKS has no usable key but other keys (e.g. only RSA) → `DRAFT_FAILED` with `NO_USABLE_KEY` for that issuer; the left-out keys are not reported as notes, because there is no draft.
-- EC-2: The same JWKS URL serves two issuers → fetched once (AC-22); each issuer gets its own keys and notes.
+- EC-2: The same JWKS URL serves two issuers → fetched once (AC-22); each issuer gets its own notes. When both would take the same `kid`, the draft fails with `DUPLICATE_KID` for both, unless `kids` gives each issuer different keys.
 - EC-3: The issuer URI has a fragment (e.g. `https://a.example/issuer#x`) → the JWKS is fetched without it; the `issuer` in the draft keeps it exactly.
 - EC-4: An issuer of the base is listed `from: jwks` → its keys are replaced by the JWKS's current usable keys; the diff shows each key added or removed.
 - EC-5: The base is retired → it can be the base; the draft is a new version and `VERSION_IN_USE` is noted only if the new `version` is stored.
@@ -104,7 +104,7 @@
 - A draft is stateless: one call builds the next version from the administrator's choices and stores nothing; publishing stays `POST /v1/policies`, so a key is trusted only when an administrator publishes it (2026-12-09).
 - Keys per issuer come from a JWKS URL (by default the issuer URI), from the OFC issuer directory, or exactly as pinned in a base version; an issuer of the base that is not listed is removed. This covers adding an issuer, a key rotation and removing a key after a leak (2026-12-09).
 - `from: ofc` uses the directory only to confirm that the issuer has reports in the catalogue and which keys signed them; the JWKS is fetched at the issuer URI, as the OFC does, and the directory's `jwksUrl` is never followed, because no URL is taken from an answer (PROJ-6) (2026-12-09).
-- Only EC P-256 public keys with a `kid`, used as `ES256` (§8.2); every other key is left out with a note, and a JWKS with a private key is refused as a whole, as for the gateway JWKS (PROJ-5) (2026-12-09).
+- Only EC P-256 public keys with a `kid` that is an `https` URI, used as `ES256` (§8.2, and off-core's rules for policy keys, which also need every key id to be unique in the policy); every other key is left out with a note, and a JWKS with a private key is refused as a whole, as for the gateway JWKS (PROJ-5) (2026-12-09).
 - Notes do not stop a draft; anything that would leave a listed issuer without the keys asked for fails the whole draft with every issue listed, because dropping an issuer would silently change who is trusted (2026-12-09).
 - `DEFINITION_NOT_SUPPORTED` makes a policy that allows a definition this OVA cannot check visible before publishing; it is a note, not an error, because another OVA may support it (2026-12-09).
 - No caching of JWKS for drafts, so a key rotation shows up in the next draft; at most 100 issuers, 8 fetches at a time, 30 seconds per call, 256 KiB and 5 seconds per fetch (2026-12-09).
