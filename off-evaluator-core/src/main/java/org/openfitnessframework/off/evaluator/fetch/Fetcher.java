@@ -39,7 +39,8 @@ import org.jspecify.annotations.Nullable;
  * Fetches one URL with the controls of Section 13. The host is resolved here, every address is
  * checked, and the socket is opened to a checked address (TLS on top for {@code https}, with the
  * host name for SNI and the certificate check). One {@code GET}, no redirects, at most {@link
- * #MAX_BYTES} bytes within {@link #TIMEOUT} overall. Thread-safe.
+ * #MAX_BYTES} bytes within {@link #TIMEOUT} overall, unless other {@link FetchLimits} are given.
+ * Thread-safe. A fetch on a thread that is interrupted ends early as a failure.
  *
  * <p>Not the JDK {@code HttpClient}: it resolves the host itself and cannot be pinned to the
  * checked address.
@@ -58,7 +59,9 @@ public final class Fetcher {
   private final FetchRules rules;
   private final HostResolver resolver;
   private final int maxBytes;
+  private final Duration connectTimeout;
   private final Duration timeout;
+  private final int errorBodyBytes;
   private final SSLSocketFactory tls;
 
   /**
@@ -79,11 +82,35 @@ public final class Fetcher {
    * @param timeout most time for one fetch
    */
   public Fetcher(FetchRules rules, HostResolver resolver, int maxBytes, Duration timeout) {
+    this(rules, resolver, new FetchLimits(maxBytes, timeout, timeout, 0));
+  }
+
+  /**
+   * Creates the fetcher with its own limits.
+   *
+   * @param rules allowlist and extra CA certificates
+   * @param resolver resolves host names
+   * @param limits size, connect and time limits, and how much of an error body is read
+   */
+  public Fetcher(FetchRules rules, HostResolver resolver, FetchLimits limits) {
     this.rules = Objects.requireNonNull(rules, "rules");
     this.resolver = Objects.requireNonNull(resolver, "resolver");
-    this.maxBytes = maxBytes;
-    this.timeout = Objects.requireNonNull(timeout, "timeout");
+    this.maxBytes = limits.maxBytes();
+    this.connectTimeout = limits.connectTimeout();
+    this.timeout = limits.timeout();
+    this.errorBodyBytes = limits.errorBodyBytes();
     this.tls = socketFactory(rules.extraCertificates());
+  }
+
+  /**
+   * Fetches a checked location with {@code GET}.
+   *
+   * @param location the location
+   * @param accept the {@code Accept} header
+   * @return the body of a {@code 2xx} answer, or why the fetch failed
+   */
+  public FetchResult get(FetchLocation location, String accept) {
+    return get(location.uri(), accept);
   }
 
   /**
@@ -129,7 +156,11 @@ public final class Fetcher {
       }
       Socket candidate = new Socket();
       try {
-        candidate.connect(new InetSocketAddress(address, port), remaining);
+        int connectMillis =
+            (int)
+                Math.max(
+                    1, Math.min(remaining, Math.min(Integer.MAX_VALUE, connectTimeout.toMillis())));
+        candidate.connect(new InetSocketAddress(address, port), connectMillis);
         socket = candidate;
         break;
       } catch (SocketTimeoutException e) {
@@ -266,7 +297,8 @@ public final class Fetcher {
       return new FetchResult.Failed(FetchFailure.REDIRECT, status);
     }
     if (status < 200 || status >= 300) {
-      return new FetchResult.Failed(FetchFailure.HTTP_STATUS, status);
+      return new FetchResult.Failed(
+          FetchFailure.HTTP_STATUS, status, errorBody(in, chunked, contentLength));
     }
     byte[] body;
     if (chunked) {
@@ -280,6 +312,24 @@ public final class Fetcher {
       body = in.untilEnd(maxBytes);
     }
     return new FetchResult.Fetched(status, contentType, body);
+  }
+
+  /** Reads a short error body; anything unusual gives an empty one, never another failure. */
+  private byte[] errorBody(Reader in, boolean chunked, long contentLength) {
+    if (errorBodyBytes == 0) {
+      return new byte[0];
+    }
+    try {
+      if (chunked) {
+        return in.chunked(errorBodyBytes);
+      }
+      if (contentLength >= 0) {
+        return contentLength > errorBodyBytes ? new byte[0] : in.exactly((int) contentLength);
+      }
+      return in.untilEnd(errorBodyBytes);
+    } catch (IOException e) {
+      return new byte[0];
+    }
   }
 
   private static int status(String statusLine) throws MalformedResponseException {
