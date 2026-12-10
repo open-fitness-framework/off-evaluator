@@ -10,7 +10,7 @@
 
 | Environment | Host | Domain | Port (127.0.0.1) | Trigger | Data |
 |---|---|---|---|---|---|
-| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`; issuer and gateway keys generated at test time (the E2E run serves the gateway JWKS from the runner host as `http://e2e-gateway.test:18443/jwks.json` and an OFC stand-in as `http://e2e-ofc.test:18444/ofc/`, and stops the `db` service of the Compose project `factory-test` to test the health check); later the OFC example environment with the specification's examples |
+| test | GitHub runner (CI only) | – | – | every PR (from PROJ-2) | test values from `deploy/compose.test.yml`; issuer and gateway keys generated at test time (the E2E run serves the gateway JWKS from the runner host as `http://e2e-gateway.test:18443/jwks.json` and an OFC stand-in as `http://e2e-ofc.test:18444/ofc/`, and stops the `db` service of the Compose project `factory-test` to test the health check; the OVA's metrics on `http://localhost:9464/metrics` and a second OVA, `ova-idle`, on ports `8081` and `9465` for the idle memory check, PROJ-13); later the OFC example environment with the specification's examples |
 
 Staging, production, hosts, domains and ports belong to the combined OFE + OFC + OVA deployment. `environments` in `.factory/delivery.json` keeps only `test`.
 
@@ -75,9 +75,35 @@ Endpoints: `/livez`, `/readyz` (public, no details) and `/health` (only with `Au
 
 Logs, metrics, heartbeats and alerts are set up by the combined deployment; here `observability.enabled` is `false` and `watchdog.provider` is `none`. What the OVA provides for them:
 
-- **Logs:** one JSON object per line on stdout (`ts`, `level`, `event`, `requestId`, plus typed fields), level via `OVA_LOG_LEVEL`. The events are listed in a catalogue in the server module's resources (`off-evaluator-server/src/main/resources/logging/`), and a test checks that only listed events are logged; this document points there instead of copying the list. Never logged: tokens, request bodies, report or policy content, key material, URL query strings, claim values other than `sub`.
-- **App metrics:** Prometheus text format on a management port (default `9464`), off by default (`OVA_METRICS_ENABLED`, `OVA_METRICS_PORT`); the gateway never exposes it. Metric names start with `ova_`: evaluations by kind and result, their duration, resolver fetches by source and outcome, the in-flight byte budget, the gateway JWKS state, the database pool. No organisation or `sub` as a label.
-- **Request ids:** `X-Request-Id` comes from the gateway; the OVA logs it, returns it and passes it on to the OFC.
+- **Logs (PROJ-13):** one JSON object per line: `ts` (UTC, milliseconds), `level`, `event` (a dotted name), `requestId` while a request is handled, plus the event's typed fields; an exception adds `error` (its class), `stackTrace` (class, method and line of each frame) and `causes` (classes), never its message. `ova serve` writes to stdout; `ova migrate` and `ova pseudonymise` write the same lines to stderr, so that their stdout stays their result; the other commands print text. `OVA_LOG_LEVEL` sets the level (below). Library loggers only reach the log from `WARN` up, as the event `library.log` with the logger and the message; `http.request` is `INFO` for the signed-in API and `DEBUG` for probes, the OpenAPI document and unmatched paths (their route is `unmatched`). Writing a line never holds a request: lines go through a bounded queue that drops lines when it is full. The events with their levels and fields are listed in the catalogue `off-evaluator-server/src/main/resources/logging/events.json`; a test fails for any event, field or level that is not listed there, and this document points there instead of copying the list. Never logged: tokens, request bodies, report or policy content, key material, URL query strings, organisations, claim values (`sub` only in `policy.change`).
+- **App metrics (PROJ-13):** Prometheus text format at `GET /metrics` on a management port of its own, off by default (`OVA_METRICS_ENABLED`, `OVA_METRICS_PORT`, below). The port has no sign-in: **the combined deployment never routes it through the gateway** and lets only its scraper reach it. Every label value comes from a fixed set or the build; no organisation, `sub`, id, digest, URL, host or definition URI is a label. The metrics and their labels:
+
+  | Metric | Type | Labels |
+  |---|---|---|
+  | `ova_http_requests_total` | counter | `route` (route template or `unmatched`), `method`, `status`, `code` (problem code or `none`) |
+  | `ova_http_request_duration_seconds` | histogram | `route`, `method` |
+  | `ova_evaluations_total` | counter | `kind` (`supplied`), `status` (evaluation status), `result` (decision result or `none`); decisions only, problems are in `ova_http_requests_total` |
+  | `ova_evaluation_errors_total` | counter | `code`: one count per distinct error code of a decision |
+  | `ova_evaluation_duration_seconds` | histogram | `kind` |
+  | `ova_evaluation_resolved_bytes` | histogram | none (bytes of resolved artifacts per decision) |
+  | `ova_evaluation_memory_bytes` | gauge | `state`: `in_use`, `limit` (`OVA_EVALUATION_MEMORY_BYTES`) |
+  | `ova_evaluation_admissions_total` | counter | `result`: `immediate`, `waited`, `refused` |
+  | `ova_artifact_resolutions_total` | counter | `source`: `supplied`, `store`, `cache`, `ofc`, `mirror`, `id`; `result`: `resolved`, `not-found`, `deleted`, `other-bytes`, `too-large`, `unavailable` |
+  | `ova_artifact_fetch_duration_seconds` | histogram | `source`: `ofc`, `mirror`, `id` |
+  | `ova_fetch_cache_bytes` | gauge | none |
+  | `ova_gateway_jwks_fetches_total` | counter | `result`: `fetched`, `failed`, `refused` |
+  | `ova_gateway_jwks_age_seconds` | gauge | none; absent while no copy is cached or no gateway is configured |
+  | `ova_policy_changes_total` | counter | `action`: `published`, `retired`; `result`: `changed`, `unchanged`, `refused`; `code` (problem code or `none`) |
+  | `ova_policy_drafts_total` | counter | `result`: `drafted`, `refused`; `code` |
+  | `ova_draft_fetches_total` | counter | `source`: `ofc-directory`, `jwks`; `result`: `fetched`, `status`, `too-large`, `timeout`, `connection`, `refused` |
+  | `ova_db_pool_connections` | gauge | `state`: `active`, `idle`, `pending` |
+  | `ova_db_query_duration_seconds` | histogram | `query`: `insert`, `versions`, `read`, `newest`, `version_by_digest`, `read_by_digest`, `policies`, `versions_of`, `authorized`, `retire`, `pseudonymise` |
+  | `ova_definitions_supported` | gauge | none (definitions read from `OVA_DEFINITIONS_DIR`) |
+  | `ova_build_info` | gauge (`1`) | `version`, `commit` |
+  | `jvm_*`, `process_*` | | the standard JVM and process metrics of the Prometheus Java client, including `process_resident_memory_bytes` |
+
+  Idle memory with metrics on stays at most 256 MiB RSS (section 2); the CI test environment measures it on a second OVA, `ova-idle`, that gets only the probes (PROJ-13, AC-22).
+- **Request ids (PROJ-13):** the OVA takes `X-Request-Id` from the request when it has 1 to 128 characters of `A-Z a-z 0-9 . _ -`, otherwise it generates a UUID; it returns the id in the `X-Request-Id` response header of every answer, including problems and probes, and logs it as `requestId` on every line of the request. It forwards the id **only to the OFC** (artifact fetches at `OVA_OFC_BASE_URL` and the issuer directory of policy drafts), never to mirrors, `id` locations, issuer JWKS URLs or the gateway JWKS.
 - **Heartbeat:** `/readyz` (section 4).
 - **Logs and host metrics, watchdog checks, GitHub Actions probe, external HTTP check:** none in this project (`observability.enabled` `false`, `watchdog.provider` `none`, `watchdog.githubProbe.enabled` `false`, `watchdog.externalHttp` `none`); the combined deployment sets up its own. `observability.metrics` is `false` here because nothing scrapes in this project; the app metrics above exist regardless.
 
@@ -110,7 +136,11 @@ No Infisical project here: the combined deployment provides the values. The OVA 
   - `OVA_EVALUATION_MAX_BODY_BYTES`: largest body of `POST /v1/evaluations`, a whole number (default `67108864`, 64 MiB);
   - `OVA_EVALUATION_MAX_TOTAL_BYTES`: total of resolved artifacts per evaluation, for the resolvers and off-core alike, a whole number from `16777216` to `268435456` (default `67108864`, 64 MiB); a larger evaluation gets a `RESOURCE_LIMIT` decision. Raise it only together with the container memory and `OVA_EVALUATION_MEMORY_BYTES`;
   - `OVA_EVALUATION_MEMORY_BYTES`: bytes all running evaluations of one instance may hold, a whole number of at least `OVA_EVALUATION_MAX_TOTAL_BYTES` plus `16777216` and not below the body limit (default `83886080`, 80 MiB);
-- other: `OVA_PUBLIC_BASE_URL`, `OVA_LOG_LEVEL`, `OVA_METRICS_ENABLED`, `OVA_METRICS_PORT`.
+- logging and metrics (PROJ-13; a bad value stops the command with exit code `2` and names the setting):
+  - `OVA_LOG_LEVEL`: `ERROR`, `WARN`, `INFO` or `DEBUG` (default `INFO`), read by every command;
+  - `OVA_METRICS_ENABLED`: `true` or `false` (default `false`); with `false` the management port is never opened;
+  - `OVA_METRICS_PORT`: the management port, a whole number from `1` to `65535` that differs from the API port (default `9464`); a port already in use stops `ova serve` with exit code `1`, as for the API port;
+- other: `OVA_PUBLIC_BASE_URL`.
 
 **CLI settings** (read by `ova policy draft` and `ova policy publish` on the administrator's machine or in CI, not by `ova serve`; PROJ-15): `OVA_API_URL` (the OVA's base URL, usually through the gateway), `OVA_API_TOKEN_FILE` (file with a gateway token for `ova:policy-admin`; the token itself is never passed as an option or variable), `OVA_API_CA_FILE` (extra CA certificates in PEM).
 
