@@ -111,6 +111,8 @@ No Infisical project here: the combined deployment provides the values. The OVA 
   - `OVA_EVALUATION_MEMORY_BYTES`: bytes all running evaluations of one instance may hold, a whole number of at least `OVA_EVALUATION_MAX_TOTAL_BYTES` plus `16777216` and not below the body limit (default `83886080`, 80 MiB);
 - other: `OVA_PUBLIC_BASE_URL`, `OVA_LOG_LEVEL`, `OVA_METRICS_ENABLED`, `OVA_METRICS_PORT`.
 
+**CLI settings** (read by `ova policy draft` and `ova policy publish` on the administrator's machine or in CI, not by `ova serve`; PROJ-15): `OVA_API_URL` (the OVA's base URL, usually through the gateway), `OVA_API_TOKEN_FILE` (file with a gateway token for `ova:policy-admin`; the token itself is never passed as an option or variable), `OVA_API_CA_FILE` (extra CA certificates in PEM).
+
 The features that build them fix defaults, formats and limits, and update this list.
 
 **Dependency on Infisical:** none; this project has no Infisical project and no deploy secrets (`DEPLOY_*`, `RESTIC_*`, `HC_PING_URL*` are not used here).
