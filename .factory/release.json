@@ -1,0 +1,35 @@
+{
+  "$schema": "https://raw.githubusercontent.com/thorsten-reitz/factory-pipelines/v0.4.2/schema/release.schema.json",
+  "name": "off-evaluator",
+  "java": ["21", "25"],
+  "build": {
+    "reproducible": "./mvnw -B -q -DskipTests -Djacoco.skip=true package"
+  },
+  "checks": [
+    "out=$(mktemp -d) && java -jar \"off-evaluator-conformance-adapter/target/off-evaluator-conformance-adapter-$VERSION-all.jar\" info --out \"$out/info.json\" && python3 -c 'import json, sys; i = json.load(open(sys.argv[1])); assert i.get(\"version\") == sys.argv[2], \"adapter info: version %r, expected %s\" % (i.get(\"version\"), sys.argv[2]); assert i.get(\"protocolVersion\") == 1, \"adapter info: protocolVersion %r, expected 1\" % (i.get(\"protocolVersion\"),); print(\"adapter info: version %s, protocolVersion 1\" % sys.argv[2])' \"$out/info.json\" \"$VERSION\""
+  ],
+  "jars": [
+    "off-evaluator-core/target/off-evaluator-core-{version}.jar",
+    "off-evaluator-server/target/off-evaluator-server-{version}.jar",
+    "off-evaluator-conformance-adapter/target/off-evaluator-conformance-adapter-{version}.jar",
+    "off-evaluator-conformance-adapter/target/off-evaluator-conformance-adapter-{version}-all.jar",
+    "off-evaluator-e2e/target/off-evaluator-e2e-{version}.jar"
+  ],
+  "jar": {
+    "path": "off-evaluator-server/target/off-evaluator-server-{version}-all.jar",
+    "asset": "ova-{version}.jar",
+    "probe": { "args": ["--version"], "expect": "^ova {version}$" },
+    "sbom": {
+      "command": "./mvnw -B -q -pl off-evaluator-server -am org.cyclonedx:cyclonedx-maven-plugin:makeBom",
+      "path": "off-evaluator-server/target/off-evaluator-server-{version}-cyclonedx.json"
+    }
+  },
+  "image": {
+    "name": "ghcr.io/open-fitness-framework/off-evaluator",
+    "platforms": ["linux/amd64", "linux/arm64"],
+    "test": "scripts/release/test-image \"$IMAGE\" \"$VERSION\" \"$COMMIT\""
+  },
+  "assets": [
+    "cp \"off-evaluator-conformance-adapter/target/off-evaluator-conformance-adapter-$VERSION-all.jar\" \"$ASSETS/ova-conformance-adapter-$VERSION.jar\""
+  ]
+}
