@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to the OFF Evaluator (OVA) are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Container image `ghcr.io/open-fitness-framework/off-evaluator` for `linux/amd64` and `linux/arm64` and the runnable JAR `ova-X.Y.Z.jar`, with the commands `ova serve`, `ova migrate`, `ova evaluate`, `ova pseudonymise` and `ova --version`.
+- Health endpoints `/livez`, `/readyz` and `/health` (behind a health token) with the components `db`, `gateway-jwks` and `ofc`.
+- Trust policy store in PostgreSQL: write-once policy versions per organisation with their exact bytes and digest, validation with off-core, retiring a version, a diff between versions and change records kept outside the policy.
+- Sign-in through the OFF gateway (gateway-signed JWT, `org` claim, roles `ova:evaluate` and `ova:policy-admin`) and the policy administration API under `/v1/`: list, read, diff, publish and retire policy versions, and `GET /v1/caller`.
+- Policy drafts from issuer keys (`POST /v1/policies/drafts`): keys from a JWKS URL, the OFC issuer directory or a base version, with every issue listed and a diff against the base.
+- Resolution of the artifacts of an evaluation from supplied files, the policy store, the OFC and mirrors by digest and configured `id` locations, through one fetcher with the retrieval controls of the specification (Section 13): no redirects, size and time limits, an allowlist for `http`.
+- Evaluation of supplied requests (`POST /v1/evaluations`) with decision, pinned request and evaluation record; the supported definitions of a deployment from `OVA_DEFINITIONS_DIR`, listed at `GET /v1/definitions/supported`.
+- `ova evaluate`: a request evaluated from files with trust policies given as files, without a database or network.
+- Conformance adapter `ova-conformance-adapter-X.Y.Z.jar` for off-conformance (protocol version 1, class `core-evaluator`).
+- Operator command `ova pseudonymise` to erase a person's `sub` from the change records (GDPR).
+- Releases with one tag and one approval: the image is tested with the end-to-end suite and scanned before it is published; JARs with SBOM, `SHA256SUMS` and attestations on the GitHub Release.
