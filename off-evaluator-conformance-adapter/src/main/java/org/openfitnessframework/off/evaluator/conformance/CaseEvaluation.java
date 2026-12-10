@@ -74,7 +74,7 @@ final class CaseEvaluation {
 
   /** {@code evaluator}: the OVA's id and version (AC-19). */
   static Evaluator identity() {
-    return new Evaluator(EVALUATOR_ID, Info.VERSION);
+    return new Evaluator(EVALUATOR_ID, AdapterInfo.VERSION);
   }
 
   /**

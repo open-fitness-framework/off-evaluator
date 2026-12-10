@@ -98,10 +98,10 @@ class AdapterTest {
             + "\"9e2efca934af8ac63cd33de17381b3641b0ef24031fb6eeb06e216d3099e282d\"},"
             + "\"id\":\"https://defs.example.org/off/attribute-completeness/1.0\"}],"
             + "\"version\":\""
-            + Info.VERSION
+            + AdapterInfo.VERSION
             + "\"}";
     assertThat(Files.readString(out, StandardCharsets.UTF_8)).isEqualTo(expected);
-    assertThat(Info.VERSION).matches("\\d+\\.\\d+\\.\\d+.*");
+    assertThat(AdapterInfo.VERSION).matches("\\d+\\.\\d+\\.\\d+.*");
     assertThat(stderr()).isEmpty();
   }
 
@@ -126,7 +126,7 @@ class AdapterTest {
     assertThat(decision.id()).isEqualTo("urn:ova:decision:" + Digests.sha256(request).value());
     assertThat(decision.decidedAt()).hasToString(Appendix.EVALUATED_AT);
     assertThat(decision.evaluator().id()).isEqualTo("https://open-fitness-framework.org/ova");
-    assertThat(decision.evaluator().version()).isEqualTo(Info.VERSION);
+    assertThat(decision.evaluator().version()).isEqualTo(AdapterInfo.VERSION);
     assertThat(stderr()).isEmpty();
   }
 
