@@ -11,6 +11,12 @@ public interface HostResolver {
   /** The system resolver. */
   HostResolver SYSTEM = host -> List.of(InetAddress.getAllByName(host));
 
+  /** Resolves nothing: for a resolver without network sources, which never fetches. */
+  HostResolver NONE =
+      host -> {
+        throw new UnknownHostException("no host is resolved without network sources");
+      };
+
   /**
    * Resolves a host.
    *
