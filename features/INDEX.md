@@ -20,7 +20,7 @@ Next free ID: PROJ-16
 | PROJ-12 | Open trust: `trust: "open"` in request building, a policy generated from the OFC issuer directory, stored as generated and pinned, stated in `limitations` | Product | Roadmap | |
 | PROJ-13 | Application observability: JSON logs with request ids and an event catalogue in resources, Prometheus metrics on a management port | Product | Roadmap | |
 | PROJ-14 | Specification examples end to end against the OFC example environment: the six documented requests from supplied and built requests, with the examples' definitions in `OVA_DEFINITIONS_DIR`, the clinical-trial guide as UNSUPPORTED_EXTENSION | Product | Roadmap | |
-| PROJ-15 | Policy CLI: `ova policy validate` and `diff` offline, `draft` and `publish` through a running OVA's API (`--api`, `--token-file`), split off from PROJ-9 | Product | Planned | [PROJ-15-policy-cli](PROJ-15-policy-cli/) |
+| PROJ-15 | Policy CLI: `ova policy validate` and `diff` offline, `draft` and `publish` through a running OVA's API (`--api`, `--token-file`), split off from PROJ-9 | Product | Done | [PROJ-15-policy-cli](PROJ-15-policy-cli/) |
 
 **Build order:**
 ```
