@@ -6,7 +6,6 @@ import java.io.InputStream;
 import java.util.Locale;
 import java.util.Objects;
 import org.openfitnessframework.off.evaluator.policy.DraftIssue;
-import org.openfitnessframework.off.evaluator.policy.DraftNote;
 import org.openfitnessframework.off.evaluator.policy.DraftOutcome;
 import org.openfitnessframework.off.evaluator.policy.DraftViolation;
 import org.openfitnessframework.off.evaluator.policy.PolicyDrafts;
@@ -101,31 +100,7 @@ public final class DraftApi {
   static ObjectNode answer(DraftOutcome.Drafted drafted) {
     ObjectNode body = Responses.JSON.createObjectNode();
     body.set("policy", Responses.JSON.readTree(drafted.policy()));
-    ArrayNode notes = body.putArray("notes");
-    for (DraftNote note : drafted.notes()) {
-      ObjectNode n = notes.addObject();
-      String issuer = note.issuer();
-      if (issuer != null) {
-        n.put("issuer", issuer);
-      }
-      n.put("code", note.code().name());
-      String kid = note.kid();
-      if (kid != null) {
-        n.put("kid", kid);
-      }
-      Integer position = note.position();
-      if (position != null) {
-        n.put("position", position.intValue());
-      }
-      var definition = note.definition();
-      if (definition != null) {
-        ObjectNode d = n.putObject("definition");
-        d.put("id", definition.id());
-        ObjectNode digest = d.putObject("digest");
-        digest.put("algorithm", definition.digest().algorithm());
-        digest.put("value", definition.digest().value());
-      }
-    }
+    body.set("notes", PolicyJson.notes(drafted.notes()));
     var diff = drafted.diff();
     if (diff == null) {
       body.putNull("diff");

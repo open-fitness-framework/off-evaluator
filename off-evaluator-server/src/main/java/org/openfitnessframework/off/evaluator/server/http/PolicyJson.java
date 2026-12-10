@@ -1,10 +1,13 @@
 package org.openfitnessframework.off.evaluator.server.http;
 
+import java.util.List;
 import java.util.Locale;
 import org.openfitnessframework.off.core.Validation;
 import org.openfitnessframework.off.core.canon.Jcs;
 import org.openfitnessframework.off.core.json.JsonValue;
+import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.evaluator.policy.DiffValue;
+import org.openfitnessframework.off.evaluator.policy.DraftNote;
 import org.openfitnessframework.off.evaluator.policy.PolicyChange;
 import org.openfitnessframework.off.evaluator.policy.PolicyDiff;
 import org.openfitnessframework.off.evaluator.policy.PolicySummary;
@@ -14,13 +17,20 @@ import org.openfitnessframework.off.evaluator.policy.Retirement;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** The JSON form of the store's results in the API. */
-final class PolicyJson {
+/**
+ * The JSON form of the store's results in the API, also used by the {@code ova policy} commands.
+ */
+public final class PolicyJson {
 
   private PolicyJson() {}
 
-  /** The digest in the specification's form. */
-  static ObjectNode digest(String hex) {
+  /**
+   * The digest in the specification's form.
+   *
+   * @param hex SHA-256, lower-case hex
+   * @return {@code {"algorithm":"sha-256","value":hex}}
+   */
+  public static ObjectNode digest(String hex) {
     ObjectNode digest = Responses.JSON.createObjectNode();
     digest.put("algorithm", "sha-256");
     digest.put("value", hex);
@@ -67,8 +77,13 @@ final class PolicyJson {
     return node;
   }
 
-  /** The violations of an invalid policy: pointer, code and, if known, the position (AC-26). */
-  static ArrayNode violations(java.util.List<PolicyViolation> violations) {
+  /**
+   * The violations of an invalid policy: pointer, code and, if known, the position (AC-26).
+   *
+   * @param violations the violations
+   * @return the JSON array
+   */
+  public static ArrayNode violations(List<PolicyViolation> violations) {
     ArrayNode array = Responses.JSON.createArrayNode();
     for (PolicyViolation violation : violations) {
       ObjectNode node = array.addObject();
@@ -85,8 +100,13 @@ final class PolicyJson {
     return array;
   }
 
-  /** A diff as PROJ-4 defines it (AC-31). */
-  static ObjectNode diff(PolicyDiff diff) {
+  /**
+   * A diff as PROJ-4 defines it (AC-31).
+   *
+   * @param diff the diff
+   * @return the JSON object
+   */
+  public static ObjectNode diff(PolicyDiff diff) {
     ObjectNode node = Responses.JSON.createObjectNode();
     ObjectNode from = node.putObject("from");
     from.put("id", diff.oldPolicyId());
@@ -112,6 +132,41 @@ final class PolicyJson {
       }
     }
     return node;
+  }
+
+  /**
+   * The notes of a draft (PROJ-8, AC-17), or of a checked policy file (PROJ-15, AC-5).
+   *
+   * @param notes the notes
+   * @return the JSON array
+   */
+  public static ArrayNode notes(List<DraftNote> notes) {
+    ArrayNode array = Responses.JSON.createArrayNode();
+    for (DraftNote note : notes) {
+      ObjectNode n = array.addObject();
+      String issuer = note.issuer();
+      if (issuer != null) {
+        n.put("issuer", issuer);
+      }
+      n.put("code", note.code().name());
+      String kid = note.kid();
+      if (kid != null) {
+        n.put("kid", kid);
+      }
+      Integer position = note.position();
+      if (position != null) {
+        n.put("position", position.intValue());
+      }
+      ArtifactRef definition = note.definition();
+      if (definition != null) {
+        ObjectNode d = n.putObject("definition");
+        d.put("id", definition.id());
+        ObjectNode digest = d.putObject("digest");
+        digest.put("algorithm", definition.digest().algorithm());
+        digest.put("value", definition.digest().value());
+      }
+    }
+    return array;
   }
 
   private static ObjectNode value(DiffValue value) {

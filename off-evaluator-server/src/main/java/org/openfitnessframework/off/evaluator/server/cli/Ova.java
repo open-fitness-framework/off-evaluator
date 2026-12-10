@@ -17,6 +17,7 @@ import picocli.CommandLine.Command;
       ServeCommand.class,
       MigrateCommand.class,
       EvaluateCommand.class,
+      PolicyCommand.class,
       PseudonymiseCommand.class
     },
     exitCodeListHeading = "%nExit codes:%n",
@@ -24,6 +25,7 @@ import picocli.CommandLine.Command;
       "0:Success.",
       "1:The command failed (e.g. a migration failed).",
       "2:Invalid usage or configuration.",
+      "3:ova policy draft and publish: the OVA could not be reached.",
       "4:ova evaluate --fail-unless-fit: the result is not FIT."
     })
 public final class Ova implements Runnable {
@@ -54,8 +56,8 @@ public final class Ova implements Runnable {
    * @param args arguments
    */
   public static void main(String[] args) {
-    if (args.length > 0 && args[0].equals("evaluate")) {
-      // stdout carries the result of ova evaluate; log lines go to stderr (logback.xml)
+    if (args.length > 0 && (args[0].equals("evaluate") || args[0].equals("policy"))) {
+      // stdout carries the result of ova evaluate and ova policy; log lines go to stderr
       System.setProperty(LOG_TARGET, "System.err");
     }
     int code = commandLine(System.getenv(), System.out).execute(args);
@@ -79,7 +81,7 @@ public final class Ova implements Runnable {
    * Creates the command line with the given environment and result stream.
    *
    * @param environment environment variables the commands read their settings from
-   * @param stdout where {@code ova evaluate} writes its result bytes
+   * @param stdout where {@code ova evaluate} and {@code ova policy} write their results
    * @return the command line
    */
   public static CommandLine commandLine(Map<String, String> environment, OutputStream stdout) {
@@ -97,6 +99,18 @@ public final class Ova implements Runnable {
             if (type == EvaluateCommand.class) {
               return type.cast(
                   new EvaluateCommand(environment, Clock.systemUTC(), UUID::randomUUID, stdout));
+            }
+            if (type == PolicyValidateCommand.class) {
+              return type.cast(new PolicyValidateCommand(environment, stdout));
+            }
+            if (type == PolicyDiffCommand.class) {
+              return type.cast(new PolicyDiffCommand(environment, stdout));
+            }
+            if (type == PolicyDraftCommand.class) {
+              return type.cast(new PolicyDraftCommand(environment, stdout, ApiClient::new));
+            }
+            if (type == PolicyPublishCommand.class) {
+              return type.cast(new PolicyPublishCommand(environment, stdout, ApiClient::new));
             }
             if (type == PseudonymiseCommand.class) {
               return type.cast(new PseudonymiseCommand(environment, UUID::randomUUID));
