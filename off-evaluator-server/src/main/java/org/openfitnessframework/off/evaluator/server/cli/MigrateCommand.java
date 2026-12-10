@@ -1,5 +1,6 @@
 package org.openfitnessframework.off.evaluator.server.cli;
 
+import java.sql.SQLException;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import org.flywaydb.core.api.FlywayException;
@@ -7,6 +8,8 @@ import org.openfitnessframework.off.evaluator.db.DatabaseMigrator;
 import org.openfitnessframework.off.evaluator.db.MigrationOutcome;
 import org.openfitnessframework.off.evaluator.server.config.ConfigurationException;
 import org.openfitnessframework.off.evaluator.server.config.DatabaseConfiguration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 
@@ -26,6 +29,8 @@ import picocli.CommandLine.Command;
       "2:Invalid configuration."
     })
 final class MigrateCommand implements Callable<Integer> {
+
+  private static final Logger LOG = LoggerFactory.getLogger(MigrateCommand.class);
 
   private final Map<String, String> environment;
 
@@ -48,13 +53,34 @@ final class MigrateCommand implements Callable<Integer> {
               outcome.migrationsApplied(),
               outcome.schemaVersion() == null ? "none" : outcome.schemaVersion());
       commandLine.getOut().flush();
+      LOG.atInfo()
+          .setMessage("migrate.completed")
+          .addKeyValue("migrationsApplied", outcome.migrationsApplied())
+          .addKeyValue("schemaVersion", outcome.schemaVersion())
+          .log();
       return 0;
     } catch (ConfigurationException e) {
-      commandLine.getErr().println("ova migrate: " + e.getMessage());
+      CommandEvents.invalid("migrate", java.util.Objects.requireNonNullElse(e.getMessage(), ""));
       return Ova.INVALID;
     } catch (FlywayException e) {
-      commandLine.getErr().println("ova migrate: migration failed: " + e.getMessage());
+      // AC-7: the class, frames and SQL state; never the message, which can quote statements
+      LOG.atError()
+          .setMessage("migrate.failed")
+          .addKeyValue("sqlState", sqlState(e))
+          .setCause(e)
+          .log();
       return Ova.FAILED;
     }
+  }
+
+  /** The SQL state of the first {@link SQLException} among the causes, if any. */
+  static @org.jspecify.annotations.Nullable String sqlState(Throwable e) {
+    Throwable t = e;
+    for (int depth = 0; t != null && depth < 32; depth++, t = t.getCause()) {
+      if (t instanceof SQLException sql) {
+        return sql.getSQLState();
+      }
+    }
+    return null;
   }
 }

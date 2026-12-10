@@ -1,0 +1,271 @@
+{
+  "description": "The event catalogue of the OVA (PROJ-13). Every log line is one JSON object with the common members and the members of its event; a test fails when the code logs an event or a field that is not listed here. Types: string, integer, boolean, array, object, null (a union is written with |). Never listed: tokens, request bodies, policy or report content, key material, URL query strings, org, claim values other than sub in policy.change, exception messages.",
+  "common": {
+    "ts": "string: RFC 3339 in UTC with milliseconds",
+    "level": "string: ERROR, WARN, INFO or DEBUG",
+    "event": "string: the event's name",
+    "requestId": "string: the request id, on every line written while a request is handled"
+  },
+  "exception": {
+    "error": "string: the exception's class, never its message",
+    "stackTrace": "array: every frame as {class, method, line}",
+    "causes": "array: the class of each cause, never a message"
+  },
+  "events": {
+    "http.request": {
+      "levels": ["INFO", "DEBUG"],
+      "description": "A request was answered: INFO for the signed-in routes, DEBUG for probes, public routes and paths no route matches.",
+      "fields": {
+        "method": "string",
+        "route": "string: the route template, e.g. /v1/policies/sha256/{hex}, or unmatched",
+        "status": "integer",
+        "code": "string: the problem code, when there is one",
+        "durationMs": "integer"
+      }
+    },
+    "http.unexpected-error": {
+      "levels": ["ERROR"],
+      "description": "A request ended with 500 INTERNAL_ERROR because of an unexpected exception.",
+      "fields": {
+        "method": "string",
+        "route": "string",
+        "error": "string",
+        "stackTrace": "array",
+        "causes": "array"
+      }
+    },
+    "evaluation.decided": {
+      "levels": ["INFO"],
+      "description": "An evaluation ended with a decision.",
+      "fields": {
+        "id": "string: the decision's id",
+        "kind": "string: supplied",
+        "evaluationStatus": "string",
+        "result": "string|null",
+        "errors": "array: the decision's distinct error codes",
+        "reports": "integer: the number of reports in the evaluation record",
+        "resolvedBytes": "integer",
+        "durationMs": "integer"
+      }
+    },
+    "evaluation.cancelled": {
+      "levels": ["INFO"],
+      "description": "The caller closed the connection during an evaluation.",
+      "fields": {
+        "reason": "string: caller-closed",
+        "durationMs": "integer"
+      }
+    },
+    "evaluation.refused": {
+      "levels": ["INFO"],
+      "description": "POST /v1/evaluations was answered with a problem before or instead of a decision.",
+      "fields": {
+        "code": "string: the problem code"
+      }
+    },
+    "artifact.fetch": {
+      "levels": ["DEBUG", "WARN"],
+      "description": "One fetch of an artifact: DEBUG when it got the artifact or a not-found answer (404, 410), WARN for every other failure.",
+      "fields": {
+        "source": "string: ofc, mirror-<n> or id-location",
+        "scheme": "string",
+        "host": "string",
+        "path": "string: never a query string",
+        "answer": "string: resolved, not-found, deleted, other-bytes, too-large or unavailable",
+        "cause": "string: why it was unavailable, e.g. timeout or status 503",
+        "durationMs": "integer"
+      }
+    },
+    "draft.fetch": {
+      "levels": ["INFO"],
+      "description": "One fetch of a policy draft.",
+      "fields": {
+        "source": "string: jwks or ofc-directory",
+        "scheme": "string",
+        "host": "string",
+        "path": "string: never a query string",
+        "answer": "string: fetched, status, too-large, timeout, connection or refused",
+        "status": "integer: the HTTP status, when there is one",
+        "durationMs": "integer"
+      }
+    },
+    "policy.draft": {
+      "levels": ["INFO"],
+      "description": "A policy draft ended.",
+      "fields": {
+        "issuers": "integer: the number of issuers",
+        "keys": "integer: the number of keys in the draft",
+        "notes": "integer: the number of notes",
+        "outcome": "string: draft or the problem code",
+        "durationMs": "integer"
+      }
+    },
+    "policy.change": {
+      "levels": ["INFO"],
+      "description": "A publish or retire whose token was accepted, whatever the outcome; the only event with sub.",
+      "fields": {
+        "action": "string: published or retired",
+        "result": "string: changed, unchanged or refused",
+        "code": "string: the problem code, when refused",
+        "digest": "string: the version's digest, when known",
+        "sub": "string: the caller's gateway sub"
+      }
+    },
+    "gateway.jwks.fetched": {
+      "levels": ["INFO"],
+      "description": "The gateway JWKS was fetched and cached.",
+      "fields": {
+        "keys": "integer: the number of usable keys",
+        "url": "string: scheme, host, port and path only"
+      }
+    },
+    "gateway.jwks.failed": {
+      "levels": ["WARN"],
+      "description": "A fetch of the gateway JWKS failed; the last copy is kept.",
+      "fields": {
+        "failure": "string: the fetcher's failure, e.g. TIMEOUT or HTTP_STATUS",
+        "status": "integer: the HTTP status, when there is one",
+        "url": "string: scheme, host, port and path only"
+      }
+    },
+    "gateway.jwks.refused": {
+      "levels": ["WARN"],
+      "description": "The gateway JWKS answer is not a public JWKS.",
+      "fields": {
+        "url": "string: scheme, host, port and path only"
+      }
+    },
+    "gateway.jwks.error": {
+      "levels": ["ERROR"],
+      "description": "The background fetch of the gateway JWKS failed unexpectedly.",
+      "fields": {
+        "error": "string",
+        "stackTrace": "array",
+        "causes": "array"
+      }
+    },
+    "gateway.token.refused": {
+      "levels": ["INFO"],
+      "description": "A gateway token was refused; only the failed check, never the token or a claim.",
+      "fields": {
+        "check": "string: the failed check, e.g. expired or aud"
+      }
+    },
+    "gateway.token.unchecked": {
+      "levels": ["WARN"],
+      "description": "A signed-in call was refused because no gateway JWKS is fresh enough.",
+      "fields": {}
+    },
+    "store.unavailable": {
+      "levels": ["WARN"],
+      "description": "The policy store could not be reached during a signed-in call.",
+      "fields": {
+        "sqlState": "string|null"
+      }
+    },
+    "store.caller-refused": {
+      "levels": ["ERROR"],
+      "description": "The policy store refused a caller the token check accepted (should not happen).",
+      "fields": {
+        "problem": "string: the rule that was broken, never a value"
+      }
+    },
+    "serve.started": {
+      "levels": ["INFO"],
+      "description": "ova serve listens.",
+      "fields": {
+        "version": "string",
+        "commit": "string",
+        "apiPort": "integer",
+        "metricsPort": "integer|null: null when metrics are off",
+        "definitions": "integer: the number of supported definitions",
+        "pluginDefinitions": "integer: of them, those with the built-in plug-in",
+        "gateway": "boolean: whether gateway sign-in is configured"
+      }
+    },
+    "serve.stopping": {
+      "levels": ["INFO"],
+      "description": "ova serve is stopping.",
+      "fields": {}
+    },
+    "serve.start-failed": {
+      "levels": ["ERROR"],
+      "description": "ova serve could not bind a port and exits with 1.",
+      "fields": {
+        "reason": "string: port-unavailable",
+        "listener": "string: api or management",
+        "setting": "string: --port or OVA_METRICS_PORT",
+        "port": "integer"
+      }
+    },
+    "serve.warning": {
+      "levels": ["WARN"],
+      "description": "A setting cannot be used, but ova serve starts (e.g. HEALTH_TOKEN_FILE).",
+      "fields": {
+        "setting": "string|null",
+        "problem": "string"
+      }
+    },
+    "config.invalid": {
+      "levels": ["ERROR"],
+      "description": "A setting stops ova serve, ova migrate or ova pseudonymise with exit code 2.",
+      "fields": {
+        "command": "string",
+        "setting": "string|null",
+        "problem": "string: what is wrong, naming the setting"
+      }
+    },
+    "migrate.completed": {
+      "levels": ["INFO"],
+      "description": "ova migrate applied the migrations.",
+      "fields": {
+        "migrationsApplied": "integer",
+        "schemaVersion": "string|null"
+      }
+    },
+    "migrate.failed": {
+      "levels": ["ERROR"],
+      "description": "ova migrate failed and exits with 1.",
+      "fields": {
+        "sqlState": "string|null",
+        "error": "string",
+        "stackTrace": "array",
+        "causes": "array"
+      }
+    },
+    "pseudonymise.completed": {
+      "levels": ["INFO"],
+      "description": "ova pseudonymise ended; never the old sub.",
+      "fields": {
+        "recordsChanged": "integer",
+        "organisations": "integer",
+        "pseudonym": "string|null: null when nothing changed"
+      }
+    },
+    "pseudonymise.failed": {
+      "levels": ["ERROR"],
+      "description": "ova pseudonymise could not reach the database or the statement failed; nothing changed.",
+      "fields": {
+        "sqlState": "string|null"
+      }
+    },
+    "pseudonymise.refused": {
+      "levels": ["ERROR"],
+      "description": "ova pseudonymise refused the --sub; the problem names the rule, never the sub.",
+      "fields": {
+        "problem": "string"
+      }
+    },
+    "library.log": {
+      "levels": ["WARN", "ERROR"],
+      "description": "A line of a library (e.g. Jetty, Javalin, HikariCP, Flyway), only at WARN or above.",
+      "fields": {
+        "logger": "string",
+        "message": "string",
+        "error": "string",
+        "stackTrace": "array",
+        "causes": "array"
+      }
+    }
+  }
+}

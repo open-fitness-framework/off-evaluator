@@ -18,6 +18,8 @@ import org.openfitnessframework.off.evaluator.policy.StoreInput;
 import org.openfitnessframework.off.evaluator.policy.StoreUnavailableException;
 import org.openfitnessframework.off.evaluator.server.config.ConfigurationException;
 import org.openfitnessframework.off.evaluator.server.config.DatabaseConfiguration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -48,7 +50,7 @@ import tools.jackson.databind.json.JsonMapper;
     })
 final class PseudonymiseCommand implements Callable<Integer> {
 
-  private static final String NAME = "ova pseudonymise: ";
+  private static final Logger LOG = LoggerFactory.getLogger(PseudonymiseCommand.class);
 
   private final Map<String, String> environment;
   private final Supplier<UUID> uuids;
@@ -73,17 +75,17 @@ final class PseudonymiseCommand implements Callable<Integer> {
   @Override
   public Integer call() {
     CommandLine commandLine = Objects.requireNonNull(spec).commandLine();
-    PrintWriter err = commandLine.getErr();
     Optional<String> problem = StoreInput.subProblem(sub);
     if (problem.isPresent()) {
-      err.println(NAME + problem.get());
+      // the problem names the rule, never the sub (PROJ-4 AC-27)
+      LOG.atError().setMessage("pseudonymise.refused").addKeyValue("problem", problem.get()).log();
       return Ova.INVALID;
     }
     DatabaseSettings settings;
     try {
       settings = DatabaseConfiguration.fromEnvironment(environment);
     } catch (ConfigurationException e) {
-      err.println(NAME + e.getMessage());
+      CommandEvents.invalid("pseudonymise", Objects.requireNonNullElse(e.getMessage(), ""));
       return Ova.INVALID;
     }
     Pseudonymisation result;
@@ -92,12 +94,17 @@ final class PseudonymiseCommand implements Callable<Integer> {
           new PolicyStore(DataSources.unpooled(settings), Clock.systemUTC(), uuids)
               .pseudonymise(sub);
     } catch (StoreUnavailableException e) {
-      // the cause can quote statement parameters; it is not shown
-      err.println(NAME + "the database is unreachable or the statement failed; nothing changed");
+      // the cause can quote statement parameters (the sub); only the SQL state is logged
+      LOG.atError().setMessage("pseudonymise.failed").addKeyValue("sqlState", e.sqlState()).log();
       return Ova.FAILED;
     }
     print(commandLine.getOut(), result);
-    err.println(NAME + logLine(result));
+    LOG.atInfo()
+        .setMessage("pseudonymise.completed")
+        .addKeyValue("recordsChanged", result.recordsChanged())
+        .addKeyValue("organisations", result.organisations())
+        .addKeyValue("pseudonym", result.pseudonym())
+        .log();
     return 0;
   }
 
@@ -116,16 +123,5 @@ final class PseudonymiseCommand implements Callable<Integer> {
       out.println("Organisations concerned: " + result.organisations());
     }
     out.flush();
-  }
-
-  private static String logLine(Pseudonymisation result) {
-    return result.pseudonym() == null
-        ? "no change record carries the sub; nothing changed"
-        : "pseudonymised "
-            + result.recordsChanged()
-            + " change record(s) in "
-            + result.organisations()
-            + " organisation(s) as "
-            + result.pseudonym();
   }
 }

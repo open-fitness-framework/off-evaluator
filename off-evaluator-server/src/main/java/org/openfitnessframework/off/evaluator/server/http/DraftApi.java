@@ -5,11 +5,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.evaluator.policy.DraftIssue;
 import org.openfitnessframework.off.evaluator.policy.DraftOutcome;
 import org.openfitnessframework.off.evaluator.policy.DraftViolation;
 import org.openfitnessframework.off.evaluator.policy.PolicyDrafts;
 import org.openfitnessframework.off.evaluator.server.gateway.Caller;
+import org.openfitnessframework.off.evaluator.server.metrics.OvaMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.node.ArrayNode;
@@ -27,6 +29,7 @@ public final class DraftApi {
   private static final Logger LOG = LoggerFactory.getLogger(DraftApi.class);
 
   private final PolicyDrafts drafts;
+  private final @Nullable OvaMetrics metrics;
 
   /**
    * Creates the API.
@@ -34,7 +37,18 @@ public final class DraftApi {
    * @param drafts the core's policy drafts
    */
   public DraftApi(PolicyDrafts drafts) {
+    this(drafts, null);
+  }
+
+  /**
+   * Creates the API that counts drafts in the metrics (PROJ-13).
+   *
+   * @param drafts the core's policy drafts
+   * @param metrics the metrics, {@code null} for none
+   */
+  public DraftApi(PolicyDrafts drafts, @Nullable OvaMetrics metrics) {
     this.drafts = Objects.requireNonNull(drafts, "drafts");
+    this.metrics = metrics;
   }
 
   /** Builds a draft for a caller with the role {@code ova:policy-admin}. */
@@ -63,7 +77,8 @@ public final class DraftApi {
       log(0, 0, 0, ProblemCode.DRAFT_TOO_LARGE.name(), start);
       return;
     }
-    DraftOutcome outcome = drafts.draft(caller.organisation(), body);
+    DraftOutcome outcome =
+        drafts.draft(caller.organisation(), body, RequestObservation.requestId(ctx));
     switch (outcome) {
       case DraftOutcome.InvalidRequest invalid ->
           responses.problem(
@@ -84,18 +99,28 @@ public final class DraftApi {
     String problem = ctx.attribute(Responses.PROBLEM_ATTRIBUTE);
     int keys = outcome instanceof DraftOutcome.Drafted d ? d.keys() : 0;
     int notes = outcome instanceof DraftOutcome.Drafted d ? d.notes().size() : 0;
-    log(outcome.issuers(), keys, notes, problem == null ? "draft" : problem, start);
+    log(outcome.issuers(), keys, notes, problem == null ? DRAFTED : problem, start);
   }
 
-  private static void log(int issuers, int keys, int notes, String outcome, long start) {
-    LOG.info(
-        "policy draft issuers={} keys={} notes={} outcome={} durationMs={}",
-        issuers,
-        keys,
-        notes,
-        outcome,
-        (System.nanoTime() - start) / 1_000_000);
+  /** The event of a draft (AC-12) and its metrics; {@code outcome} is "draft" or a code. */
+  private void log(int issuers, int keys, int notes, String outcome, long start) {
+    LOG.atInfo()
+        .setMessage("policy.draft")
+        .addKeyValue("issuers", issuers)
+        .addKeyValue("keys", keys)
+        .addKeyValue("notes", notes)
+        .addKeyValue("outcome", outcome)
+        .addKeyValue("durationMs", (System.nanoTime() - start) / 1_000_000)
+        .log();
+    OvaMetrics m = metrics;
+    if (m != null) {
+      boolean drafted = outcome.equals(DRAFTED);
+      m.policyDraft(drafted ? "drafted" : "refused", drafted ? null : outcome);
+    }
   }
+
+  /** The outcome of a draft that was built. */
+  static final String DRAFTED = "draft";
 
   static ObjectNode answer(DraftOutcome.Drafted drafted) {
     ObjectNode body = Responses.JSON.createObjectNode();

@@ -25,6 +25,7 @@ import org.openfitnessframework.off.evaluator.policy.StoredPolicy;
 import org.openfitnessframework.off.evaluator.server.gateway.Authentication;
 import org.openfitnessframework.off.evaluator.server.gateway.Caller;
 import org.openfitnessframework.off.evaluator.server.gateway.TokenVerifier;
+import org.openfitnessframework.off.evaluator.server.metrics.OvaMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.node.ArrayNode;
@@ -54,11 +55,21 @@ public final class SignedInApi {
   private static final Pattern POSITION = Pattern.compile("[1-9][0-9]{0,17}");
   private static final Logger LOG = LoggerFactory.getLogger(SignedInApi.class);
 
+  /** Request attribute with the caller whose token was accepted. */
+  static final String CALLER_ATTRIBUTE = "ova.caller";
+
+  /** Request attribute with the digest of the version a policy change concerns, when known. */
+  static final String DIGEST_ATTRIBUTE = "ova.digest";
+
+  /** Request attribute set when a policy change changed the store. */
+  static final String CHANGED_ATTRIBUTE = "ova.changed";
+
   private final @Nullable TokenVerifier verifier;
   private final @Nullable PolicyStore store;
   private final Responses responses;
   private final @Nullable EvaluationApi evaluation;
   private final @Nullable DraftApi drafts;
+  private volatile @Nullable OvaMetrics metrics;
 
   /**
    * Creates the API without evaluations: the listing is empty and {@code POST /v1/evaluations}
@@ -129,14 +140,25 @@ public final class SignedInApi {
    * @param routes Javalin's routes
    */
   public void register(RoutesConfig routes) {
+    register(routes, null);
+  }
+
+  /**
+   * Registers the routes and counts policy changes in the metrics (PROJ-13).
+   *
+   * @param routes Javalin's routes
+   * @param metrics the metrics, {@code null} for none
+   */
+  public void register(RoutesConfig routes, @Nullable OvaMetrics metrics) {
+    this.metrics = metrics;
     routes.get("/v1/caller", signedIn(this::caller));
     routes.get("/v1/policies", reading(this::listPolicies));
-    routes.post("/v1/policies", administering(this::publish));
+    routes.post("/v1/policies", changing(PUBLISHED, administering(this::publish)));
     routes.post("/v1/policies/drafts", administering(this::draft));
     routes.get("/v1/policies/versions", reading(this::listVersions));
     routes.get("/v1/policies/sha256/{hex}", reading(this::version));
     routes.get("/v1/policies/sha256/{hex}/content", reading(this::content));
-    routes.post("/v1/policies/sha256/{hex}/retire", administering(this::retire));
+    routes.post("/v1/policies/sha256/{hex}/retire", changing(RETIRED, administering(this::retire)));
     routes.get("/v1/policies/sha256/{hex}/diff", reading(this::diffStored));
     routes.post("/v1/policies/sha256/{hex}/diff", reading(this::diffCandidate));
     SupportedSet definitions = evaluation == null ? SupportedSet.empty() : evaluation.definitions();
@@ -148,7 +170,7 @@ public final class SignedInApi {
           evaluate.handle(ctx);
           String problem = ctx.attribute(Responses.PROBLEM_ATTRIBUTE);
           if (problem != null) {
-            LOG.info("evaluation refused problem={}", problem);
+            LOG.atInfo().setMessage("evaluation.refused").addKeyValue("code", problem).log();
           }
         });
   }
@@ -197,16 +219,71 @@ public final class SignedInApi {
           responses.problem(ctx, ProblemCode.GATEWAY_JWKS_UNAVAILABLE);
         }
         case Authentication.Authenticated authenticated -> {
+          ctx.attribute(CALLER_ATTRIBUTE, authenticated.caller());
           try {
             handler.handle(ctx, authenticated.caller());
           } catch (StoreUnavailableException e) {
-            LOG.warn("policy store unavailable (SQL state {})", e.sqlState());
+            LOG.atWarn()
+                .setMessage("store.unavailable")
+                .addKeyValue("sqlState", e.sqlState())
+                .log();
             ctx.header("Retry-After", RETRY_AFTER_STORE);
             responses.problem(ctx, ProblemCode.STORE_UNAVAILABLE);
           }
         }
       }
     };
+  }
+
+  /** Policy change actions (AC-6). */
+  static final String PUBLISHED = "published";
+
+  static final String RETIRED = "retired";
+
+  /**
+   * Logs {@code policy.change} for a call whose token was accepted, whatever the outcome (AC-6):
+   * the only event with {@code sub}.
+   */
+  private Handler changing(String action, Handler handler) {
+    return ctx -> {
+      boolean completed = false;
+      try {
+        handler.handle(ctx);
+        completed = true;
+      } finally {
+        policyChange(ctx, action, completed);
+      }
+    };
+  }
+
+  private void policyChange(Context ctx, String action, boolean completed) {
+    Caller caller = ctx.attribute(CALLER_ATTRIBUTE);
+    if (caller == null) {
+      return;
+    }
+    String code =
+        completed ? ctx.attribute(Responses.PROBLEM_ATTRIBUTE) : ProblemCode.INTERNAL_ERROR.name();
+    String result =
+        code != null
+            ? "refused"
+            : Boolean.TRUE.equals(ctx.attribute(CHANGED_ATTRIBUTE)) ? "changed" : "unchanged";
+    var event =
+        LOG.atInfo()
+            .setMessage("policy.change")
+            .addKeyValue("action", action)
+            .addKeyValue("result", result);
+    if (code != null) {
+      event = event.addKeyValue("code", code);
+    }
+    String digest = ctx.attribute(DIGEST_ATTRIBUTE);
+    if (digest != null) {
+      event = event.addKeyValue("digest", digest);
+    }
+    event.addKeyValue("sub", caller.sub()).log();
+    OvaMetrics m = metrics;
+    if (m != null) {
+      m.policyChange(action, result, code);
+    }
   }
 
   private Handler reading(CallerHandler handler) {
@@ -352,18 +429,24 @@ public final class SignedInApi {
         store().add(caller.organisation(), body.get(), PolicyKind.PUBLISHED, caller.sub());
     switch (result) {
       case AddResult.Added added -> {
+        ctx.attribute(DIGEST_ATTRIBUTE, added.version().digest());
+        ctx.attribute(CHANGED_ATTRIBUTE, true);
         ctx.header("Location", "/v1/policies/sha256/" + added.version().digest());
         Responses.json(ctx, 201, PolicyJson.version(added.version(), true));
       }
-      case AddResult.AlreadyStored stored ->
-          Responses.json(ctx, 200, PolicyJson.version(stored.version(), true));
+      case AddResult.AlreadyStored stored -> {
+        ctx.attribute(DIGEST_ATTRIBUTE, stored.version().digest());
+        Responses.json(ctx, 200, PolicyJson.version(stored.version(), true));
+      }
       case AddResult.VersionConflict conflict ->
           responses.problem(
               ctx,
               ProblemCode.VERSION_CONFLICT,
               p -> p.set("storedDigest", PolicyJson.digest(conflict.storedDigest())));
-      case AddResult.RetiredVersion retired ->
-          responses.problem(ctx, ProblemCode.POLICY_VERSION_RETIRED);
+      case AddResult.RetiredVersion retired -> {
+        ctx.attribute(DIGEST_ATTRIBUTE, retired.version().digest());
+        responses.problem(ctx, ProblemCode.POLICY_VERSION_RETIRED);
+      }
       case AddResult.InvalidPolicy invalid ->
           responses.problem(
               ctx,
@@ -372,7 +455,10 @@ public final class SignedInApi {
       case AddResult.TooLarge tooLarge -> responses.problem(ctx, ProblemCode.POLICY_TOO_LARGE);
       case AddResult.InvalidInput input -> {
         // the token check applies the store's rules, so this cannot happen
-        LOG.error("the store refused the caller: {}", input.problem());
+        LOG.atError()
+            .setMessage("store.caller-refused")
+            .addKeyValue("problem", input.problem())
+            .log();
         responses.problem(ctx, ProblemCode.INTERNAL_ERROR);
       }
     }
@@ -383,8 +469,10 @@ public final class SignedInApi {
     if (hex.isEmpty()) {
       return;
     }
+    ctx.attribute(DIGEST_ATTRIBUTE, hex.get());
     switch (store().retireByDigest(caller.organisation(), hex.get(), caller.sub())) {
       case RetireResult.Retired retired -> {
+        ctx.attribute(CHANGED_ATTRIBUTE, true);
         ObjectNode body = PolicyJson.version(retired.version(), true);
         body.put("alreadyRetired", false);
         Responses.json(ctx, 200, body);
@@ -396,7 +484,10 @@ public final class SignedInApi {
       }
       case RetireResult.NotFound notFound -> responses.problem(ctx, ProblemCode.POLICY_NOT_FOUND);
       case RetireResult.InvalidInput input -> {
-        LOG.error("the store refused the caller: {}", input.problem());
+        LOG.atError()
+            .setMessage("store.caller-refused")
+            .addKeyValue("problem", input.problem())
+            .log();
         responses.problem(ctx, ProblemCode.INTERNAL_ERROR);
       }
     }

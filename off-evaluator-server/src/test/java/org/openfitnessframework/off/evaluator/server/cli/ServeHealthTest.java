@@ -2,6 +2,8 @@ package org.openfitnessframework.off.evaluator.server.cli;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.sun.net.httpserver.HttpServer;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.io.IOException;
@@ -31,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openfitnessframework.off.evaluator.db.DatabaseMigrator;
 import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
+import org.openfitnessframework.off.evaluator.server.LogCapture;
 import org.openfitnessframework.off.evaluator.server.TestDatabase;
 import picocli.CommandLine;
 import tools.jackson.databind.JsonNode;
@@ -117,15 +120,21 @@ class ServeHealthTest {
             environment(TestDatabase.settings(postgres), Map.of("HEALTH_TOKEN", token)));
     commandLine.setErr(new PrintWriter(err, true));
 
-    assertThat(commandLine.execute("serve", "--port", "0")).isEqualTo(2);
-    assertThat(err.toString())
-        .contains("ova serve: HEALTH_TOKEN is not supported")
-        .contains("HEALTH_TOKEN_FILE")
-        .doesNotContain(token);
+    try (LogCapture logs = new LogCapture()) {
+      assertThat(commandLine.execute("serve", "--port", "0")).isEqualTo(2);
+
+      assertThat(LogCapture.fields(logs.single("config.invalid")))
+          .containsEntry("setting", "HEALTH_TOKEN");
+      assertThat(logs.lines())
+          .contains("HEALTH_TOKEN is not supported")
+          .contains("HEALTH_TOKEN_FILE")
+          .doesNotContain(token);
+    }
   }
 
   @Test
   void ac4WithoutGatewayOrOfcOnlyDbIsListed() throws Exception {
+    LogCapture logs = new LogCapture();
     Running running = serve(environment(TestDatabase.settings(postgres), Map.of()));
     try {
       HttpResponse<String> health = get(running, "/health", token);
@@ -140,9 +149,10 @@ class ServeHealthTest {
       assertThat(get(running, "/health", null).statusCode()).isEqualTo(401);
     } finally {
       stop(running);
+      logs.close();
     }
     // AC-13
-    assertThat(err.toString()).doesNotContain(token);
+    assertThat(logs.lines()).doesNotContain(token);
   }
 
   @Test
@@ -183,14 +193,20 @@ class ServeHealthTest {
   void ec2WithoutATokenFileTheServerStartsAndHealthIs401() throws Exception {
     Map<String, String> env = environment(TestDatabase.settings(postgres), Map.of());
     env.remove("HEALTH_TOKEN_FILE");
+    LogCapture logs = new LogCapture();
     Running running = serve(env);
     try {
       assertThat(get(running, "/livez", null).statusCode()).isEqualTo(200);
       assertThat(get(running, "/health", token).statusCode()).isEqualTo(401);
     } finally {
       stop(running);
+      logs.close();
     }
-    assertThat(err.toString()).contains("HEALTH_TOKEN_FILE is not set; /health answers 401");
+    ILoggingEvent warning = logs.single("serve.warning");
+    assertThat(warning.getLevel()).isEqualTo(Level.WARN);
+    assertThat(LogCapture.fields(warning))
+        .containsEntry("setting", "HEALTH_TOKEN_FILE")
+        .containsEntry("problem", "HEALTH_TOKEN_FILE is not set; /health answers 401");
   }
 
   @Test

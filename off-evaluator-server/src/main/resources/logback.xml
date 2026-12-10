@@ -1,22 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Plain text log lines on stdout until PROJ-13 brings JSON logs and the event catalogue.
-  Never logged: tokens, request bodies, policy content, claim values other than sub, URL query strings.
+  One JSON object per line (PROJ-13): ova serve on stdout, every other command on stderr (ova.log.target,
+  set by Ova.main). The events and their fields are listed in logging/events.json. The level comes from
+  OVA_LOG_LEVEL (applied by the command line); libraries log at WARN and above only (LibraryFilter).
+  Logging never holds a request: the asynchronous appender drops lines when its queue is full (EC-2).
+  Never logged: tokens, request bodies, policy or report content, key material, URL query strings,
+  exception messages, org, and sub outside the policy-change event.
 -->
 <configuration>
   <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
-  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
-    <!-- ova evaluate sets ova.log.target to System.err: its stdout carries the result -->
+  <turboFilter class="org.openfitnessframework.off.evaluator.server.logging.LibraryFilter"/>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
     <target>${ova.log.target:-System.out}</target>
-    <encoder>
-      <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX,UTC} %-5level %logger{0}: %msg%n</pattern>
-    </encoder>
+    <encoder class="org.openfitnessframework.off.evaluator.server.logging.JsonLineEncoder"/>
   </appender>
-  <logger name="org.eclipse.jetty" level="WARN"/>
-  <logger name="io.javalin" level="WARN"/>
-  <logger name="com.zaxxer.hikari" level="WARN"/>
-  <logger name="org.flywaydb" level="WARN"/>
+  <appender name="ASYNC" class="ch.qos.logback.classic.AsyncAppender">
+    <queueSize>8192</queueSize>
+    <discardingThreshold>0</discardingThreshold>
+    <neverBlock>true</neverBlock>
+    <maxFlushTime>2000</maxFlushTime>
+    <appender-ref ref="CONSOLE"/>
+  </appender>
   <root level="INFO">
-    <appender-ref ref="STDOUT"/>
+    <appender-ref ref="ASYNC"/>
   </root>
 </configuration>

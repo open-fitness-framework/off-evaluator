@@ -11,7 +11,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
 import org.openfitnessframework.off.core.model.DecisionError;
 import org.openfitnessframework.off.core.model.DecisionResult;
@@ -23,7 +23,9 @@ import org.openfitnessframework.off.evaluator.evaluate.EvaluationCapacityExcepti
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationInput;
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationResult;
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationService;
+import org.openfitnessframework.off.evaluator.observe.LogContext;
 import org.openfitnessframework.off.evaluator.server.gateway.Caller;
+import org.openfitnessframework.off.evaluator.server.metrics.OvaMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -47,6 +49,7 @@ public final class EvaluationApi {
   private final EvaluationService service;
   private final ByteBudget budget;
   private final long maxBodyBytes;
+  private final @Nullable OvaMetrics metrics;
 
   /**
    * Creates the API.
@@ -56,6 +59,23 @@ public final class EvaluationApi {
    * @param maxBodyBytes the body limit ({@code OVA_EVALUATION_MAX_BODY_BYTES})
    */
   public EvaluationApi(EvaluationService service, ByteBudget budget, long maxBodyBytes) {
+    this(service, budget, maxBodyBytes, null);
+  }
+
+  /**
+   * Creates the API that counts decisions in the metrics (PROJ-13).
+   *
+   * @param service the evaluation service
+   * @param budget the instance's byte budget
+   * @param maxBodyBytes the body limit ({@code OVA_EVALUATION_MAX_BODY_BYTES})
+   * @param metrics the metrics, {@code null} for none
+   */
+  public EvaluationApi(
+      EvaluationService service,
+      ByteBudget budget,
+      long maxBodyBytes,
+      @Nullable OvaMetrics metrics) {
+    this.metrics = metrics;
     this.service = Objects.requireNonNull(service, "service");
     this.budget = Objects.requireNonNull(budget, "budget");
     this.maxBodyBytes = maxBodyBytes;
@@ -112,13 +132,18 @@ public final class EvaluationApi {
       EvaluationInput input =
           new EvaluationInput(parts.request(), parts.files(), caller.organisation(), decidedAt);
       CallerConnection connection = CallerConnection.of(ctx.req());
+      String requestId = RequestObservation.requestId(ctx);
       Optional<EvaluationResult> watched =
-          watched(() -> service.evaluate(input, lease), connection);
+          watched(
+              LogContext.with(requestId, () -> service.evaluate(input, lease, requestId)),
+              connection);
       if (watched.isEmpty()) {
         // EC-6: the fetches are cancelled; the bytes go back when the lease closes below
-        LOG.info(
-            "evaluation cancelled reason=caller-closed durationMs={}",
-            (System.nanoTime() - start) / 1_000_000);
+        LOG.atInfo()
+            .setMessage("evaluation.cancelled")
+            .addKeyValue("reason", "caller-closed")
+            .addKeyValue("durationMs", (System.nanoTime() - start) / 1_000_000)
+            .log();
         return;
       }
       if (connection.sentMore()) {
@@ -134,7 +159,7 @@ public final class EvaluationApi {
         case EvaluationResult.Decided decided -> {
           byte[] answer = EvaluationJson.answer(decided);
           ctx.status(200).contentType(Responses.APPLICATION_JSON).result(answer);
-          log(decided, (System.nanoTime() - start) / 1_000_000);
+          decided(decided, System.nanoTime() - start);
         }
       }
     } catch (EvaluationCapacityException e) {
@@ -182,20 +207,30 @@ public final class EvaluationApi {
     }
   }
 
-  private static void log(EvaluationResult.Decided decided, long millis) {
+  /** The event of a decision (AC-11) and its metrics. */
+  private void decided(EvaluationResult.Decided decided, long nanos) {
     FitnessDecision decision = decided.decision();
     DecisionResult result = decision.result();
-    LOG.info(
-        "evaluation evaluationStatus={} result={} errors=[{}] reports={} resolvedBytes={}"
-            + " durationMs={}",
-        decision.evaluationStatus().specName(),
-        result == null ? "null" : result.specName(),
-        decision.errors().stream()
-            .map(DecisionError::code)
-            .distinct()
-            .collect(Collectors.joining(",")),
-        decided.record().reports().size(),
-        decided.resolvedBytes(),
-        millis);
+    List<String> errors = decision.errors().stream().map(DecisionError::code).distinct().toList();
+    String status = decision.evaluationStatus().specName();
+    String resultName = result == null ? null : result.specName();
+    LOG.atInfo()
+        .setMessage("evaluation.decided")
+        .addKeyValue("id", decision.id())
+        .addKeyValue("kind", KIND_SUPPLIED)
+        .addKeyValue("evaluationStatus", status)
+        .addKeyValue("result", resultName)
+        .addKeyValue("errors", errors)
+        .addKeyValue("reports", decided.record().reports().size())
+        .addKeyValue("resolvedBytes", decided.resolvedBytes())
+        .addKeyValue("durationMs", nanos / 1_000_000)
+        .log();
+    OvaMetrics m = metrics;
+    if (m != null) {
+      m.decision(KIND_SUPPLIED, status, resultName, errors, decided.resolvedBytes(), nanos);
+    }
   }
+
+  /** The {@code kind} of an evaluation of a supplied request. */
+  static final String KIND_SUPPLIED = "supplied";
 }

@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openfitnessframework.off.evaluator.db.DatabaseMigrator;
 import org.openfitnessframework.off.evaluator.server.Appendix;
+import org.openfitnessframework.off.evaluator.server.LogCapture;
 import org.openfitnessframework.off.evaluator.server.MutableClock;
 import org.openfitnessframework.off.evaluator.server.TestDatabase;
 import picocli.CommandLine;
@@ -66,14 +67,14 @@ class ServeEvaluationTest {
             Map.of("OVA_EVALUATION_MAX_BODY_BYTES", "0"),
             Map.of("OVA_EVALUATION_MEMORY_BYTES", "1000"),
             Map.of("OVA_EVALUATION_MAX_BODY_BYTES", "999999999999"))) {
-      StringWriter out = new StringWriter();
       CommandLine commandLine = Ova.commandLine(environment(extra));
-      commandLine.setErr(new PrintWriter(out, true));
-      assertThat(commandLine.execute("serve", "--port", "0")).as(extra.toString()).isEqualTo(2);
-      assertThat(out.toString())
-          .as(extra.toString())
-          .contains("ova serve: OVA_")
-          .doesNotContain("secret");
+      try (LogCapture logs = new LogCapture()) {
+        assertThat(commandLine.execute("serve", "--port", "0")).as(extra.toString()).isEqualTo(2);
+        assertThat(LogCapture.fields(logs.single("config.invalid")))
+            .as(extra.toString())
+            .containsEntry("setting", extra.keySet().iterator().next());
+        assertThat(logs.lines()).as(extra.toString()).doesNotContain("secret");
+      }
     }
   }
 
@@ -84,6 +85,7 @@ class ServeEvaluationTest {
     Files.write(definitions.resolve("completeness.json"), appendix.completeness);
     Files.write(definitions.resolve("conformity.json"), appendix.conformity);
     StringWriter err = new StringWriter();
+    LogCapture logs = new LogCapture();
     ServeCommand serve =
         new ServeCommand(
             environment(Map.of("OVA_DEFINITIONS_DIR", definitions.toString())),
@@ -114,15 +116,18 @@ class ServeEvaluationTest {
       assertThat(listing.body()).contains("\"plugin\"").contains("\"generic-only\"");
     } finally {
       serve.stop();
+      logs.close();
     }
     assertThat(exit.get(30, TimeUnit.SECONDS)).isZero();
-    assertThat(err.toString())
-        .contains("ova serve: 2 supported assertion definitions, 1 with the built-in plug-in");
+    assertThat(LogCapture.fields(logs.single("serve.started")))
+        .containsEntry("definitions", 2)
+        .containsEntry("pluginDefinitions", 1L);
   }
 
   @Test
   void withoutAFolderNoDefinitionIsSupported() throws Exception {
     StringWriter err = new StringWriter();
+    LogCapture logs = new LogCapture();
     ServeCommand serve = new ServeCommand(environment(Map.of()), new MutableClock(Instant.now()));
     CommandLine commandLine = new CommandLine(serve);
     commandLine.setErr(new PrintWriter(err, true));
@@ -135,10 +140,11 @@ class ServeEvaluationTest {
       }
     } finally {
       serve.stop();
+      logs.close();
     }
     assertThat(exit.get(30, TimeUnit.SECONDS)).isZero();
-    assertThat(err.toString())
-        .contains("0 supported assertion definitions, 0 with the built-in plug-in")
-        .contains("no assertion definition is supported");
+    assertThat(LogCapture.fields(logs.single("serve.started")))
+        .containsEntry("definitions", 0)
+        .containsEntry("pluginDefinitions", 0L);
   }
 }

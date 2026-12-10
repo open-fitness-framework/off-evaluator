@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openfitnessframework.off.evaluator.db.DatabaseMigrator;
+import org.openfitnessframework.off.evaluator.server.LogCapture;
 import org.openfitnessframework.off.evaluator.server.MutableClock;
 import org.openfitnessframework.off.evaluator.server.TestDatabase;
 import org.openfitnessframework.off.evaluator.server.TestGateway;
@@ -36,6 +37,12 @@ class ServeGatewayTest {
   @TempDir Path dir;
 
   private final StringWriter err = new StringWriter();
+  private final LogCapture logs = new LogCapture();
+
+  @org.junit.jupiter.api.AfterEach
+  void stopCapturing() {
+    logs.close();
+  }
 
   @BeforeAll
   static void startPostgres() throws IOException {
@@ -64,8 +71,8 @@ class ServeGatewayTest {
   @Test
   void someGatewaySettingsStopTheStartWithExitCode2() {
     assertThat(run(environment(Map.of("OVA_GATEWAY_ISSUER", "https://gateway.test")))).isEqualTo(2);
-    assertThat(err.toString())
-        .contains("ova serve: ")
+    assertThat(logs.lines())
+        .contains("\"event\":\"config.invalid\"")
         .contains("OVA_GATEWAY_AUDIENCE, OVA_GATEWAY_JWKS_URL");
   }
 
@@ -104,13 +111,13 @@ class ServeGatewayTest {
             Map.of("OVA_FETCH_PARALLELISM", "many"),
             Map.of("OVA_RESOLVE_DEADLINE", "-PT1M"),
             Map.of("OVA_FETCH_CACHE_BYTES", "-5"))) {
-      StringWriter out = new StringWriter();
       CommandLine commandLine = Ova.commandLine(environment(extra));
-      commandLine.setErr(new PrintWriter(out, true));
-      assertThat(commandLine.execute("serve", "--port", "0")).as(extra.toString()).isEqualTo(2);
-      assertThat(out.toString())
-          .as(extra.toString())
-          .contains("ova serve: " + extra.keySet().iterator().next());
+      try (LogCapture capture = new LogCapture()) {
+        assertThat(commandLine.execute("serve", "--port", "0")).as(extra.toString()).isEqualTo(2);
+        assertThat(LogCapture.fields(capture.single("config.invalid")))
+            .as(extra.toString())
+            .containsEntry("setting", extra.keySet().iterator().next());
+      }
     }
   }
 
@@ -166,7 +173,7 @@ class ServeGatewayTest {
         serve.stop();
       }
       assertThat(exit.get(30, TimeUnit.SECONDS)).isZero();
-      assertThat(err.toString()).contains("gateway sign-in on");
+      assertThat(LogCapture.fields(logs.single("serve.started"))).containsEntry("gateway", true);
     }
   }
 
@@ -201,6 +208,6 @@ class ServeGatewayTest {
       serve.stop();
     }
     assertThat(exit.get(30, TimeUnit.SECONDS)).isZero();
-    assertThat(err.toString()).contains("no gateway configured");
+    assertThat(LogCapture.fields(logs.single("serve.started"))).containsEntry("gateway", false);
   }
 }

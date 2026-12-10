@@ -33,6 +33,7 @@ import org.openfitnessframework.off.evaluator.policy.AddResult;
 import org.openfitnessframework.off.evaluator.policy.PolicyKind;
 import org.openfitnessframework.off.evaluator.policy.PolicyStore;
 import org.openfitnessframework.off.evaluator.policy.VersionRef;
+import org.openfitnessframework.off.evaluator.server.LogCapture;
 import org.openfitnessframework.off.evaluator.server.TestDatabase;
 import picocli.CommandLine;
 import tools.jackson.databind.JsonNode;
@@ -52,6 +53,13 @@ class PseudonymiseCommandTest {
 
   private final StringWriter out = new StringWriter();
   private final StringWriter err = new StringWriter();
+  private final LogCapture logs = new LogCapture();
+
+  @org.junit.jupiter.api.AfterEach
+  void stopCapturing() {
+    logs.close();
+  }
+
   private DataSource database;
   private Map<String, String> environment;
 
@@ -108,12 +116,12 @@ class PseudonymiseCommandTest {
             "Pseudonym: erased:"
                 + UUID_1
                 + "\nChange records changed: 3\nOrganisations concerned: 2\n");
-    assertThat(err.toString())
-        .isEqualTo(
-            "ova pseudonymise: pseudonymised 3 change record(s) in 2 organisation(s) as erased:"
-                + UUID_1
-                + "\n");
-    assertThat(out.toString() + err.toString()).doesNotContain(SUB);
+    assertThat(err.toString()).isEmpty();
+    assertThat(LogCapture.fields(logs.single("pseudonymise.completed")))
+        .containsEntry("recordsChanged", 3)
+        .containsEntry("organisations", 2)
+        .containsEntry("pseudonym", "erased:" + UUID_1);
+    assertThat(out.toString() + logs.lines()).doesNotContain(SUB);
     assertThat(query("SELECT count(*) FROM policy_change WHERE sub = '" + SUB + "'"))
         .isEqualTo("0");
     assertThat(query("SELECT count(*) FROM policy_change WHERE sub = 'erased:" + UUID_1 + "'"))
@@ -135,7 +143,7 @@ class PseudonymiseCommandTest {
     assertThat(result.get("pseudonym").asString()).isEqualTo("erased:" + UUID_1);
     assertThat(result.get("recordsChanged").asInt()).isEqualTo(3);
     assertThat(result.get("organisations").asInt()).isEqualTo(2);
-    assertThat(out.toString() + err.toString()).doesNotContain(SUB);
+    assertThat(out.toString() + err.toString() + logs.lines()).doesNotContain(SUB);
   }
 
   @Test
@@ -144,7 +152,10 @@ class PseudonymiseCommandTest {
 
     assertThat(pseudonymise(environment, "--sub", "unknown")).isZero();
     assertThat(out.toString()).isEqualTo("No change record carries this sub; nothing changed.\n");
-    assertThat(err.toString()).contains("nothing changed").doesNotContain("unknown");
+    assertThat(LogCapture.fields(logs.single("pseudonymise.completed")))
+        .containsEntry("recordsChanged", 0)
+        .containsEntry("pseudonym", null);
+    assertThat(logs.lines()).doesNotContain("unknown");
     assertThat(pseudonymise(environment, "--sub", "unknown", "--json")).isZero();
     assertThat(out.toString())
         .endsWith("{\"pseudonym\":null,\"recordsChanged\":0,\"organisations\":0}\n");
@@ -171,11 +182,13 @@ class PseudonymiseCommandTest {
     for (String sub : new String[] {"", "s".repeat(256), "erased:" + UUID_1}) {
       assertThat(pseudonymise(unreachable, "--sub", sub)).isEqualTo(2);
     }
-    assertThat(err.toString())
-        .contains("ova pseudonymise: sub must have 1 to 255 characters")
-        .contains("ova pseudonymise: sub must not start with erased:");
+    assertThat(logs.events("pseudonymise.refused"))
+        .extracting(e -> LogCapture.fields(e).get("problem"))
+        .contains("sub must have 1 to 255 characters", "sub must not start with erased:");
     assertThat(pseudonymise(Map.of(), "--sub", SUB)).isEqualTo(2);
-    assertThat(err.toString()).contains("ova pseudonymise: OVA_DATABASE_URL is not set");
+    assertThat(LogCapture.fields(logs.single("config.invalid")))
+        .containsEntry("command", "pseudonymise")
+        .containsEntry("setting", "OVA_DATABASE_URL");
     assertThat(out.toString()).isEmpty();
   }
 
@@ -184,10 +197,8 @@ class PseudonymiseCommandTest {
     Map<String, String> unreachable = TestDatabase.environment(TestDatabase.unreachable(), dir);
 
     assertThat(pseudonymise(unreachable, "--sub", SUB)).isEqualTo(1);
-    assertThat(err.toString())
-        .isEqualTo(
-            "ova pseudonymise: the database is unreachable or the statement failed;"
-                + " nothing changed\n");
+    assertThat(logs.single("pseudonymise.failed").getLevel())
+        .isEqualTo(ch.qos.logback.classic.Level.ERROR);
     assertThat(out.toString()).isEmpty();
   }
 
@@ -210,7 +221,8 @@ class PseudonymiseCommandTest {
 
     assertThat(query("SELECT count(*) FROM policy_change WHERE sub = '" + SUB + "'"))
         .isEqualTo("3");
-    assertThat(err.toString()).doesNotContain(SUB);
+    assertThat(err.toString() + logs.lines()).doesNotContain(SUB);
+    assertThat(LogCapture.fields(logs.single("pseudonymise.failed"))).containsKey("sqlState");
   }
 
   @Test
