@@ -1,7 +1,10 @@
 package org.openfitnessframework.off.evaluator.definition;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.definition.DefinitionEntry;
 import org.openfitnessframework.off.core.definition.SupportedDefinition;
 import org.openfitnessframework.off.core.definition.SupportedDefinitions;
 import org.openfitnessframework.off.core.model.ArtifactRef;
@@ -43,6 +46,33 @@ public final class SupportedSet {
    */
   public static SupportedSet empty() {
     return new SupportedSet(SupportedDefinitions.build(List.of()).value());
+  }
+
+  /**
+   * Builds a set from given definitions (PROJ-9, a conformance case's {@code
+   * supportedDefinitions}): the §7.3 definition at its exact digest gets the built-in plug-in,
+   * every other definition is "generic only", as in a definitions folder.
+   *
+   * @param refs the definitions' references
+   * @param bytes their bytes, in the same order
+   * @return the set, or off-core's violations (pointers {@code /<index>…})
+   */
+  public static Validation<SupportedSet> of(List<ArtifactRef> refs, List<byte[]> bytes) {
+    if (refs.size() != bytes.size()) {
+      throw new IllegalArgumentException("one byte array per reference");
+    }
+    List<DefinitionEntry> entries = new ArrayList<>();
+    for (int i = 0; i < refs.size(); i++) {
+      ArtifactRef ref = refs.get(i);
+      entries.add(
+          ref.equals(AttributeCompletenessPlugin.DEFINITION)
+              ? DefinitionEntry.withPlugin(ref, bytes.get(i), new AttributeCompletenessPlugin())
+              : DefinitionEntry.genericOnly(ref, bytes.get(i)));
+    }
+    Validation<SupportedDefinitions> built = SupportedDefinitions.build(entries);
+    return built.isValid()
+        ? Validation.valid(new SupportedSet(built.value()))
+        : Validation.invalid(built.violations());
   }
 
   /**
