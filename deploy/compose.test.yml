@@ -2,7 +2,9 @@
 # factory-pipelines templates/compose.test.yml (v0.4.0). The freshly built image (IMAGE) with throwaway
 # services. All values here are test values, not secrets; the password and the health token are mounted
 # as files, as in the combined deployment (docs/operations.md, section 6).
-# The OVA is reachable at environments.test.url (http://localhost:8080).
+# The OVA is reachable at environments.test.url (http://localhost:8080), its metrics at
+# http://localhost:9464/metrics (PROJ-13). A second OVA, ova-idle, with the same settings gets nothing
+# but the probes; the E2E run reads its idle memory (AC-22) from http://localhost:9465/metrics.
 services:
   db:
     # Keep the major version equal to embedded-postgres-binaries.version in pom.xml
@@ -32,10 +34,10 @@ services:
       db:
         condition: service_healthy
 
-  ova:
+  ova: &ova
     image: ${IMAGE}
     command: ["serve"]
-    environment:
+    environment: &ova-environment
       OVA_DATABASE_URL: jdbc:postgresql://db:5432/ova
       OVA_DATABASE_USER: ova
       OVA_DATABASE_PASSWORD_FILE: /run/secrets/ova_db_password
@@ -52,6 +54,9 @@ services:
       # Supported definitions (PROJ-7): the test definitions committed in deploy/test-definitions/,
       # mounted read-only as in the combined deployment; default memory budget and body limit
       OVA_DEFINITIONS_DIR: /etc/ova/definitions
+      # Metrics on a separate management port (PROJ-13), published on the runner for the E2E tests
+      OVA_METRICS_ENABLED: "true"
+      OVA_METRICS_PORT: "9464"
     extra_hosts:
       - "e2e-gateway.test:host-gateway"
       - "e2e-ofc.test:host-gateway"
@@ -76,10 +81,19 @@ services:
       - health_token
     ports:
       - "8080:8080"
+      - "9464:9464"
     mem_limit: 1g
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  # PROJ-13, AC-22: the same image, settings and limit as ova; only the probes reach it
+  ova-idle:
+    <<: *ova
+    environment: *ova-environment
+    ports:
+      - "8081:8080"
+      - "9465:9464"
 
 secrets:
   ova_db_password:

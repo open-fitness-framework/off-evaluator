@@ -36,6 +36,39 @@ final class E2eCompose {
     assertThat(compose("logs", "--no-color", "ova")).doesNotContain("OutOfMemoryError");
   }
 
+  /** Tells whether the Docker checks run ({@code E2E_NO_DOCKER} is not {@code 1}). */
+  static boolean docker() {
+    return !"1".equals(System.getenv("E2E_NO_DOCKER"));
+  }
+
+  /**
+   * The log lines a service of the test environment wrote, without the Compose prefix.
+   *
+   * @param service the service, e.g. {@code ova}
+   * @return the lines
+   */
+  static List<String> logLines(String service) throws IOException, InterruptedException {
+    return compose("logs", "--no-color", "--no-log-prefix", service).lines().toList();
+  }
+
+  /**
+   * A label of the image under test ({@code IMAGE}).
+   *
+   * @param name the label
+   * @return its value
+   */
+  static String imageLabel(String name) throws IOException, InterruptedException {
+    String image = Objects.requireNonNull(System.getenv("IMAGE"), "IMAGE (the image under test)");
+    return run(List.of(
+            "docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{index .Config.Labels \"" + name + "\"}}",
+            image))
+        .strip();
+  }
+
   private static String compose(String... args) throws IOException, InterruptedException {
     List<String> command = new ArrayList<>();
     command.addAll(
