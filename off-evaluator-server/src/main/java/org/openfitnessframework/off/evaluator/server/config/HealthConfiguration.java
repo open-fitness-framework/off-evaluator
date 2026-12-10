@@ -65,6 +65,16 @@ public final class HealthConfiguration {
     return new HealthSettings(token, value(environment, VERSION), value(environment, COMMIT));
   }
 
+  /**
+   * The OVA's version, {@code OVA_VERSION} (set in the image), else {@code unknown}.
+   *
+   * @param environment environment variables
+   * @return the version
+   */
+  public static String version(Map<String, String> environment) {
+    return value(environment, VERSION);
+  }
+
   private static String value(Map<String, String> environment, String name) {
     @Nullable String value = environment.get(name);
     return value == null || value.isBlank() ? UNKNOWN : value.strip();
