@@ -57,6 +57,9 @@ final class ApiHarness {
     return send("GET", template, path, token, null, null);
   }
 
+  /** Bodies above this size are sent with {@code Expect: 100-continue}. */
+  private static final int LARGE_BODY_BYTES = 1024 * 1024;
+
   Answer post(
       String template,
       String path,
@@ -69,7 +72,8 @@ final class ApiHarness {
         path,
         token,
         contentType,
-        body == null ? null : () -> HttpRequest.BodyPublishers.ofByteArray(body));
+        body == null ? null : () -> HttpRequest.BodyPublishers.ofByteArray(body),
+        body != null && body.length > LARGE_BODY_BYTES);
   }
 
   /** Posts a body without {@code Content-Length} (chunked). */
@@ -90,9 +94,26 @@ final class ApiHarness {
       @Nullable String token,
       @Nullable String contentType,
       @Nullable Supplier<HttpRequest.BodyPublisher> body) {
+    return send(method, template, path, token, contentType, body, false);
+  }
+
+  /**
+   * With {@code expectContinue} the request asks for 100-continue: the server rejects a body that
+   * is too large by its Content-Length without reading it, so the 413 arrives before the upload and
+   * is not lost to a connection reset while the client is still sending.
+   */
+  private Answer send(
+      String method,
+      String template,
+      String path,
+      @Nullable String token,
+      @Nullable String contentType,
+      @Nullable Supplier<HttpRequest.BodyPublisher> body,
+      boolean expectContinue) {
     HttpRequest.Builder request =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path))
             .timeout(Duration.ofSeconds(30))
+            .expectContinue(expectContinue)
             .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : body.get());
     if (token != null) {
       request.header("Authorization", "Bearer " + token);

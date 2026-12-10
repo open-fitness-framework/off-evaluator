@@ -104,6 +104,9 @@ final class E2eClient {
     return answer;
   }
 
+  /** Bodies above this size are sent with {@code Expect: 100-continue}. */
+  private static final int LARGE_BODY_BYTES = 1024 * 1024;
+
   private static Answer raw(
       String method,
       String path,
@@ -118,6 +121,12 @@ final class E2eClient {
                 body == null
                     ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofByteArray(body));
+    if (body != null && body.length > LARGE_BODY_BYTES) {
+      // Large bodies ask for 100-continue: the server rejects a body that is too large by its
+      // Content-Length without reading it, so the 413 arrives before the upload and is not lost to
+      // a connection reset while the client is still sending.
+      request.expectContinue(true);
+    }
     if (token != null) {
       request.header("Authorization", "Bearer " + token);
     }
