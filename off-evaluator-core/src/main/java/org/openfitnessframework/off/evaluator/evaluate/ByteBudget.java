@@ -7,6 +7,7 @@ import java.util.Objects;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import org.openfitnessframework.off.evaluator.fetch.Allowance;
+import org.openfitnessframework.off.evaluator.observe.CoreMetrics;
 
 /**
  * The bytes all running evaluations of one instance may hold together (AC-39, AC-40). Each
@@ -24,6 +25,7 @@ public final class ByteBudget {
 
   private final long capacity;
   private final Duration maxWait;
+  private final CoreMetrics metrics;
   private final ReentrantLock lock = new ReentrantLock();
   private final Condition changed = lock.newCondition();
   private final List<Lease> leases = new ArrayList<>();
@@ -37,6 +39,18 @@ public final class ByteBudget {
    * @param maxWait most time one wait lasts
    */
   public ByteBudget(long capacity, Duration maxWait) {
+    this(capacity, maxWait, CoreMetrics.NONE);
+  }
+
+  /**
+   * Creates the budget that reports each evaluation's admission when its lease closes (PROJ-13).
+   *
+   * @param capacity most bytes in all, greater than zero
+   * @param maxWait most time one wait lasts
+   * @param metrics receives {@code immediate}, {@code waited} or {@code refused} per lease
+   */
+  public ByteBudget(long capacity, Duration maxWait, CoreMetrics metrics) {
+    this.metrics = Objects.requireNonNull(metrics, "metrics");
     if (capacity <= 0) {
       throw new IllegalArgumentException("the capacity must be greater than zero");
     }
@@ -99,6 +113,8 @@ public final class ByteBudget {
     private long held;
     private boolean failed;
     private boolean closed;
+    private boolean waited;
+    private boolean refused;
 
     private Lease(long arrival) {
       this.arrival = arrival;
@@ -137,17 +153,22 @@ public final class ByteBudget {
           return;
         }
         long remaining = maxWait.toNanos();
+        waited = true;
         Long request = bytes;
         pending.add(request);
         try {
           while (true) {
             failYoungestIfStuck();
+            if (failed) {
+              refused = true;
+            }
             check();
             if (mayTake(bytes)) {
               grant(bytes);
               return;
             }
             if (remaining <= 0) {
+              refused = true;
               throw new EvaluationCapacityException("no room in the byte budget in time");
             }
             remaining = changed.awaitNanos(remaining);
@@ -178,14 +199,19 @@ public final class ByteBudget {
       }
     }
 
-    /** Gives every byte back; later takes fail. */
+    /** Gives every byte back; later takes fail. Reports the lease's admission once. */
     @Override
     public void close() {
+      String admission;
       lock.lock();
       try {
         if (closed) {
           return;
         }
+        admission =
+            refused || failed
+                ? CoreMetrics.REFUSED
+                : waited ? CoreMetrics.WAITED : CoreMetrics.IMMEDIATE;
         used -= held;
         held = 0;
         closed = true;
@@ -194,6 +220,7 @@ public final class ByteBudget {
       } finally {
         lock.unlock();
       }
+      metrics.admission(admission);
     }
 
     private void check() {

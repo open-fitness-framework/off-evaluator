@@ -165,6 +165,21 @@ public final class EvaluationService {
    * @throws RuntimeException the policy store's failure ({@code StoreUnavailableException})
    */
   public EvaluationResult evaluate(EvaluationInput input, Allowance allowance) {
+    return evaluate(input, allowance, null);
+  }
+
+  /**
+   * Evaluates one call and passes the request id to every fetch from the OFC (PROJ-13, AC-9).
+   *
+   * @param input the request, files, organisation and {@code decidedAt}
+   * @param allowance the evaluation's share of the byte budget; supplied files are already taken
+   * @param callId the request id of the call, {@code null} for none; never part of the decision
+   * @return the decision with request and record, or why there is none
+   * @throws EvaluationCapacityException if the byte budget has no room in time
+   * @throws RuntimeException the policy store's failure ({@code StoreUnavailableException})
+   */
+  public EvaluationResult evaluate(
+      EvaluationInput input, Allowance allowance, @Nullable String callId) {
     byte[] bytes = input.request();
     Lenient lenient = Lenient.read(bytes);
 
@@ -223,7 +238,7 @@ public final class EvaluationService {
             request.trustPolicy(), policies.state(input.organisation(), request.trustPolicy()));
     ResolveResult resolution =
         resolver.resolve(
-            input.organisation(), input.files(), PinnedArtifacts.of(request), allowance);
+            input.organisation(), input.files(), PinnedArtifacts.of(request), allowance, callId);
     if (resolution instanceof ResolveResult.Completed completed) {
       long unusedBytes = 0;
       for (UnusedFile file : completed.record().unusedFiles()) {

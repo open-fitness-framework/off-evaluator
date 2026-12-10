@@ -9,10 +9,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.evaluator.fetch.Allowance;
 import org.openfitnessframework.off.evaluator.fetch.FetchFailure;
 import org.openfitnessframework.off.evaluator.fetch.FetchLocation;
 import org.openfitnessframework.off.evaluator.fetch.FetchResult;
 import org.openfitnessframework.off.evaluator.fetch.Fetcher;
+import org.openfitnessframework.off.evaluator.observe.CoreMetrics;
+import org.openfitnessframework.off.evaluator.observe.LogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,6 +42,8 @@ final class DraftFetches implements AutoCloseable {
 
   private final Fetcher fetcher;
   private final long deadline;
+  private final @Nullable String requestId;
+  private final CoreMetrics metrics;
   private final Semaphore permits = new Semaphore(PARALLEL, true);
   private final Map<FetchLocation, Pending> pending = new LinkedHashMap<>();
 
@@ -56,8 +62,23 @@ final class DraftFetches implements AutoCloseable {
    * @param deadline the call's deadline, in {@link System#nanoTime()}
    */
   DraftFetches(Fetcher fetcher, long deadline) {
+    this(fetcher, deadline, null, CoreMetrics.NONE);
+  }
+
+  /**
+   * Creates the fetches of one call that send the request id to the OFC's issuer directory, and
+   * only there (PROJ-13, AC-9).
+   *
+   * @param fetcher the one fetcher with the draft limits
+   * @param deadline the call's deadline, in {@link System#nanoTime()}
+   * @param requestId the request id of the call, {@code null} for none
+   * @param metrics receives each fetch's source and result
+   */
+  DraftFetches(Fetcher fetcher, long deadline, @Nullable String requestId, CoreMetrics metrics) {
     this.fetcher = fetcher;
     this.deadline = deadline;
+    this.requestId = requestId;
+    this.metrics = metrics;
   }
 
   /**
@@ -75,7 +96,7 @@ final class DraftFetches implements AutoCloseable {
     Thread thread =
         Thread.ofVirtual()
             .name("ova-draft-fetch")
-            .unstarted(() -> run(answer, location, source, start));
+            .unstarted(LogContext.with(requestId, () -> run(answer, location, source, start)));
     pending.put(location, new Pending(answer, thread, location, source, start));
     if (pastDeadline()) {
       finish(answer, TIMEOUT, location, source, start);
@@ -99,7 +120,9 @@ final class DraftFetches implements AutoCloseable {
       }
       String accept =
           source.equals(JWKS) ? "application/jwk-set+json, application/json" : "application/json";
-      finish(answer, fetcher.get(location, accept), location, source, start);
+      // AC-9: only the OFC's issuer directory gets the request id, never an issuer's JWKS URL
+      String id = source.equals(DIRECTORY) ? requestId : null;
+      finish(answer, fetcher.get(location, accept, Allowance.NONE, id), location, source, start);
     } catch (RuntimeException e) {
       finish(answer, new FetchResult.Failed(FetchFailure.CONNECT_FAILED), location, source, start);
     } finally {
@@ -157,33 +180,51 @@ final class DraftFetches implements AutoCloseable {
   }
 
   /** Completes an answer once; whoever completes it writes the one log line of the fetch. */
-  private static void finish(
+  private void finish(
       CompletableFuture<FetchResult> answer,
       FetchResult result,
       FetchLocation location,
       String source,
       long start) {
     if (answer.complete(result)) {
-      LOG.info(
-          "draft fetch source={} scheme={} host={} path={} answer={} durationMs={}",
-          source,
-          location.scheme(),
-          location.host(),
-          location.path(),
-          logText(result),
-          (System.nanoTime() - start) / 1_000_000);
+      String outcome = outcome(result);
+      metrics.draftFetch(source, outcome);
+      var event =
+          LOG.atInfo()
+              .setMessage("draft.fetch")
+              .addKeyValue("source", source)
+              .addKeyValue("scheme", location.scheme())
+              .addKeyValue("host", location.host())
+              .addKeyValue("path", location.path())
+              .addKeyValue("answer", outcome);
+      int status = status(result);
+      if (status != 0) {
+        event = event.addKeyValue("status", status);
+      }
+      event.addKeyValue("durationMs", (System.nanoTime() - start) / 1_000_000).log();
     }
   }
 
-  private static String logText(FetchResult result) {
+  /**
+   * The fixed outcome of a fetch, for the log and the metrics.
+   *
+   * @return {@code fetched} (a {@code 200}), {@code status}, {@code too-large}, {@code timeout},
+   *     {@code connection} or {@code refused}
+   */
+  static String outcome(FetchResult result) {
     return switch (result) {
-      case FetchResult.Fetched ok -> "status " + ok.status();
+      case FetchResult.Fetched ok -> ok.status() == 200 ? "fetched" : DraftCause.STATUS;
       case FetchResult.Failed failed ->
-          switch (failed.failure()) {
-            case REDIRECT, HTTP_STATUS -> "status " + failed.status();
-            case TOO_LARGE -> "too-large";
-            default -> DraftCause.of(failed.failure());
-          };
+          failed.failure() == FetchFailure.TOO_LARGE
+              ? "too-large"
+              : DraftCause.of(failed.failure());
+    };
+  }
+
+  private static int status(FetchResult result) {
+    return switch (result) {
+      case FetchResult.Fetched ok -> ok.status();
+      case FetchResult.Failed failed -> failed.status();
     };
   }
 }

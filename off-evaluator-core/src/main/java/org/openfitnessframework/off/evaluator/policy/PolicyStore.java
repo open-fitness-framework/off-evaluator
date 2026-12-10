@@ -18,6 +18,7 @@ import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.Digest;
 import org.openfitnessframework.off.evaluator.db.PolicyRepository;
+import org.openfitnessframework.off.evaluator.observe.CoreMetrics;
 
 /**
  * The trust policy store of all organisations (PROJ-4). Versions are write-once and identified by
@@ -41,7 +42,21 @@ public final class PolicyStore {
    * @param uuids random UUIDs for pseudonyms
    */
   public PolicyStore(DataSource dataSource, Clock clock, Supplier<UUID> uuids) {
-    this.repository = new PolicyRepository(Objects.requireNonNull(dataSource, "dataSource"));
+    this(dataSource, clock, uuids, CoreMetrics.NONE);
+  }
+
+  /**
+   * Creates the store that reports the duration of every query (PROJ-13).
+   *
+   * @param dataSource connections to the {@code ova} database
+   * @param clock the clock for the time of change records
+   * @param uuids random UUIDs for pseudonyms
+   * @param metrics receives the query durations
+   */
+  public PolicyStore(
+      DataSource dataSource, Clock clock, Supplier<UUID> uuids, CoreMetrics metrics) {
+    this.repository =
+        new PolicyRepository(Objects.requireNonNull(dataSource, "dataSource"), metrics);
     this.clock = Objects.requireNonNull(clock, "clock");
     this.uuids = Objects.requireNonNull(uuids, "uuids");
   }

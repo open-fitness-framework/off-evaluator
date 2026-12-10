@@ -35,6 +35,7 @@ import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
 import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.evaluator.observe.RequestId;
 
 /**
  * Fetches one URL with the controls of Section 13. The host is resolved here, every address is
@@ -111,7 +112,7 @@ public final class Fetcher {
    * @return the body of a {@code 2xx} answer, or why the fetch failed
    */
   public FetchResult get(FetchLocation location, String accept) {
-    return get(location.uri(), accept, Allowance.NONE);
+    return get(location.uri(), accept, Allowance.NONE, null);
   }
 
   /**
@@ -126,7 +127,23 @@ public final class Fetcher {
    * @return the body of a {@code 2xx} answer, or why the fetch failed
    */
   public FetchResult get(FetchLocation location, String accept, Allowance allowance) {
-    return get(location.uri(), accept, allowance);
+    return get(location.uri(), accept, allowance, null);
+  }
+
+  /**
+   * Fetches a checked location with {@code GET} and sends a request id in {@code X-Request-Id}
+   * (PROJ-13, AC-9). Only fetches from the OFC pass one; a value that breaks the request id rule is
+   * not sent.
+   *
+   * @param location the location
+   * @param accept the {@code Accept} header
+   * @param allowance the allowance
+   * @param requestId the request id, {@code null} for none
+   * @return the body of a {@code 2xx} answer, or why the fetch failed
+   */
+  public FetchResult get(
+      FetchLocation location, String accept, Allowance allowance, @Nullable String requestId) {
+    return get(location.uri(), accept, allowance, requestId);
   }
 
   /**
@@ -137,13 +154,13 @@ public final class Fetcher {
    * @return the body of a {@code 2xx} answer, or why the fetch failed
    */
   public FetchResult get(URI url, String accept) {
-    return get(url, accept, Allowance.NONE);
+    return get(url, accept, Allowance.NONE, null);
   }
 
-  private FetchResult get(URI url, String accept, Allowance allowance) {
+  private FetchResult get(URI url, String accept, Allowance allowance, @Nullable String requestId) {
     Taken taken = new Taken(allowance);
     try {
-      FetchResult result = fetch(url, accept, taken);
+      FetchResult result = fetch(url, accept, taken, requestId);
       if (!(result instanceof FetchResult.Fetched)) {
         taken.giveAll();
       }
@@ -154,7 +171,7 @@ public final class Fetcher {
     }
   }
 
-  private FetchResult fetch(URI url, String accept, Taken taken) {
+  private FetchResult fetch(URI url, String accept, Taken taken, @Nullable String requestId) {
     if (rules.urlProblem(url).isPresent()) {
       return new FetchResult.Failed(FetchFailure.URL_REFUSED);
     }
@@ -208,7 +225,7 @@ public final class Fetcher {
       return new FetchResult.Failed(FetchFailure.CONNECT_FAILED);
     }
     try (Socket open = https ? tls(socket, host, port, deadline) : socket) {
-      return exchange(open, url, host, port, https, accept, deadline, taken);
+      return exchange(open, url, host, port, https, accept, deadline, taken, requestId);
     } catch (TlsFailure e) {
       return new FetchResult.Failed(FetchFailure.TLS_FAILED);
     } catch (SocketTimeoutException | DeadlineException e) {
@@ -291,7 +308,8 @@ public final class Fetcher {
       boolean https,
       String accept,
       long deadline,
-      Taken taken)
+      Taken taken,
+      @Nullable String requestId)
       throws IOException {
     String path = url.getRawPath() == null || url.getRawPath().isEmpty() ? "/" : url.getRawPath();
     if (url.getRawQuery() != null) {
@@ -307,7 +325,9 @@ public final class Fetcher {
             + hostHeader
             + "\r\nAccept: "
             + accept
-            + "\r\nAccept-Encoding: identity\r\nUser-Agent: off-evaluator\r\nConnection: close\r\n\r\n";
+            + "\r\nAccept-Encoding: identity\r\nUser-Agent: off-evaluator\r\nConnection: close\r\n"
+            + (RequestId.isValid(requestId) ? RequestId.HEADER + ": " + requestId + "\r\n" : "")
+            + "\r\n";
     OutputStream out = socket.getOutputStream();
     out.write(request.getBytes(StandardCharsets.US_ASCII));
     out.flush();
