@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.evaluator.policy.DiffResult;
 import org.openfitnessframework.off.evaluator.policy.PolicyCheck;
 import org.openfitnessframework.off.evaluator.policy.PolicyDiffer;
@@ -30,6 +31,7 @@ import tools.jackson.databind.node.ObjectNode;
       "With --json: the diff as GET /v1/policies/sha256/{hex}/diff answers it (from, to,"
           + " samePolicy, digestsEqual, noChangeInContent, changes)."
     },
+    customSynopsis = "ova policy diff [-hV] [--json] <old> <new>",
     exitCodeListHeading = "%nExit codes:%n",
     exitCodeList = {
       "0:The diff is shown, whether or not the content changed.",
@@ -40,11 +42,26 @@ import tools.jackson.databind.node.ObjectNode;
     footer = {"  ova policy diff policies/main-v1.json policies/main-v2.json"})
 final class PolicyDiffCommand extends PolicySubcommand {
 
+  // All positions are optional for picocli, so that a wrong count gets one clear message (exit 2)
+  // instead of picocli's "requires at least 2 values" or a silently ignored extra pair.
   @Parameters(
-      arity = "2",
-      paramLabel = "<file>",
-      description = "The old, then the new trust policy file.")
-  List<Path> files = new ArrayList<>();
+      index = "0",
+      arity = "0..1",
+      paramLabel = "<old>",
+      hideParamSyntax = true,
+      description = "The old trust policy file.")
+  @Nullable Path oldFile;
+
+  @Parameters(
+      index = "1",
+      arity = "0..1",
+      paramLabel = "<new>",
+      hideParamSyntax = true,
+      description = "The new trust policy file.")
+  @Nullable Path newFile;
+
+  @Parameters(index = "2..*", arity = "0..*", hidden = true)
+  List<String> extra = new ArrayList<>();
 
   @Option(names = "--json", description = "Print the diff as the API's JSON.")
   boolean json;
@@ -60,6 +77,14 @@ final class PolicyDiffCommand extends PolicySubcommand {
 
   @Override
   int execute() throws IOException {
+    Path from = oldFile;
+    Path to = newFile;
+    if (from == null || to == null || !extra.isEmpty()) {
+      int count = (from == null ? 0 : 1) + (to == null ? 0 : 1) + extra.size();
+      throw new UsageException(
+          "give exactly two files, the old and the new policy (" + count + " given)");
+    }
+    List<Path> files = List.of(from, to);
     for (Path file : files) {
       readable(file, file.toString());
     }

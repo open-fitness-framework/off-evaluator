@@ -370,6 +370,44 @@ class PolicyOfflineCommandTest {
         .isEqualTo(2);
   }
 
+  // AC-10: anything but exactly two files is a usage error, no file is read
+  @Test
+  void diffTakesExactlyTwoFiles() throws IOException {
+    Path a = write("a.json", TestPolicies.bytes(P, "1"));
+    Path b = write("b.json", TestPolicies.bytes(P, "2"));
+    String missing = dir.resolve("none").toString();
+    String[][] wrong = {
+      {},
+      {a.toString()},
+      {a.toString(), a.toString(), b.toString()},
+      {a.toString(), a.toString(), b.toString(), b.toString()},
+      {a.toString(), a.toString(), missing, missing},
+    };
+    for (String[] files : wrong) {
+      err.getBuffer().setLength(0);
+      String[] args = new String[files.length + 2];
+      args[0] = "policy";
+      args[1] = "diff";
+      System.arraycopy(files, 0, args, 2, files.length);
+      assertThat(run(args)).as("%d files", files.length).isEqualTo(2);
+      assertThat(stdout()).isEmpty();
+      assertThat(err.toString())
+          .contains(
+              "ova policy diff: give exactly two files, the old and the new policy ("
+                  + files.length
+                  + " given)");
+    }
+
+    StringWriter help = new StringWriter();
+    CommandLine line = Ova.commandLine(env, out);
+    line.setOut(new PrintWriter(help, true));
+    assertThat(line.execute("policy", "diff", "--help")).isZero();
+    assertThat(help.toString())
+        .contains("ova policy diff [-hV] [--json] <old> <new>")
+        .doesNotContain("...")
+        .doesNotContain("[<old>]");
+  }
+
   // AC-1, AC-2
   @Test
   void theHelpListsOptionsExitCodesAndAnExample() {

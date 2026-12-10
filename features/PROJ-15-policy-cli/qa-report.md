@@ -18,7 +18,7 @@
 - ✅ AC-7: exit `0` / `1` / `2` tested.
 - ✅ AC-8: PROJ-4's diff as text: ids, digests, one line per change (kind, location, old and new value) or "No change in content".
 - ✅ AC-9: `diff --json` is the API's JSON writer (`PolicyJson.diff`).
-- ✅ AC-10: exit `0` with or without changes; an invalid file shows its violations and exits `1`; usage errors exit `2`.
+- ✅ AC-10: exit `0` with or without changes; an invalid file shows its violations and exits `1`; usage errors exit `2`, including any count of files other than exactly two (`<old> <new>`, fixed after acceptance round 1).
 - ✅ AC-11: `validate` and `diff` only read files; tested with an unreachable database URL and API URL set.
 - ✅ AC-12: base URL checks (absolute, ending in `/`, no user information, query or fragment, `https`, `http` only for `localhost` and loopback literals), option before variable; problems exit `2` naming the setting.
 - ✅ AC-13: token only from `--token-file` / `OVA_API_TOKEN_FILE`; one trailing `\n` or `\r\n` removed; missing, unreadable, empty files exit `2`; every test checks that the token is not in any output.
@@ -48,7 +48,7 @@
 - ✅ EC-8: `--api` without trailing `/` exits `2`, naming `--api` (or `OVA_API_URL`).
 
 ## Bugs
-- None found.
+- Fixed (acceptance round 1, F-1): `ova policy diff` accepted a repeatable file pair, compared only the first pair and exited `0`. It now takes exactly `<old> <new>`; 0, 1, 3 or 4 files exit `2` with "give exactly two files, the old and the new policy" before any file is read (test `diffTakesExactlyTwoFiles`).
 
 ## Security
 - The token never appears in output: messages name only the base URL (which may not hold user information or a query), transport failures by their kind, never an exception message; the token file must hold printable ASCII only (no header injection).
