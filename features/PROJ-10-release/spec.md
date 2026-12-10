@@ -11,9 +11,9 @@
 - factory-pipelines v0.4.2: the Java release component (`java-release/README.md`, `templates/java-release.yml`, `schema/release.schema.json`, `templates/java-release-prepare.sh`)
 
 ## Prerequisites (human)
-- [ ] The GitHub environment `release` exists with a required reviewer, and its "Deployment branches and tags" allow only tags `v*`
-- [ ] A tag ruleset on `refs/tags/v*` with "Restrict updates" and "Restrict deletions" and no bypass
-- [ ] The GitHub App secrets `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` are available to this repository (repository or organisation secrets, not environment secrets)
+- [x] The GitHub environment `release` exists with a required reviewer, and its "Deployment branches and tags" allow only tags `v*`
+- [x] A tag ruleset on `refs/tags/v*` with "Restrict updates" and "Restrict deletions" and no bypass
+- [x] The GitHub App secrets `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` are available to this repository (repository or organisation secrets, not environment secrets)
 
 ## User Stories
 - As a maintainer I want to release the OVA with one tag and one approval so that the image, the runnable JAR and the conformance adapter are published together, tested, scanned and with checksums.
