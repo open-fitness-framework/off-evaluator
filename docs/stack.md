@@ -33,7 +33,7 @@
   - reproducible JARs (`project.build.outputTimestamp`).
 - **Package manager / build:** Maven via the Maven Wrapper (`./mvnw`), versions of all libraries and plugins as properties in the parent POM. `.java-version` (`21`) tells the factory-pipelines checks which JDK to set up; it stays equal to `maven.compiler.release` (the enforcer fails the build if they differ).
 - **Image:** `Dockerfile` in the repo root: Eclipse Temurin 21 JRE, non-root user, build arguments `GIT_COMMIT` and `APP_VERSION`, JVM sized by `-XX:MaxRAMPercentage=60` for a 1 GB limit, idle RSS at most 256 MB. Default command `ova serve`; `ova migrate` runs from the same image. Published as `ghcr.io/open-fitness-framework/off-evaluator` for `linux/amd64` and `linux/arm64`, tagged `X.Y.Z` and `X.Y`, never `latest`.
-- **Release:** the Java release component of factory-pipelines (`.github/workflows/release.yml` from `templates/java-release.yml`, `.factory/release.json`): image on GHCR, runnable JAR and `SHA256SUMS` on the GitHub Release; nothing on Maven Central. No release scripts in the repository.
+- **Release:** the Java release component of factory-pipelines (`.github/workflows/release.yml` from `templates/java-release.yml`, `.factory/release.json`): image on GHCR, runnable JAR and `SHA256SUMS` on the GitHub Release; nothing on Maven Central. No release logic in the repository beyond the component's templates: `scripts/release/prepare` and the image test under `scripts/release/`.
 - **Dependency updates:** Dependabot (Maven, GitHub Actions, Docker).
 - **Hosting:** none in this project (see `docs/operations.md`). Delivered as the OCI image and the runnable JAR; it runs in the combined OFE + OFC + OVA deployment.
 - **License:** Apache License 2.0.
