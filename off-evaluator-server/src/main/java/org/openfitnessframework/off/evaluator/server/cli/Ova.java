@@ -3,7 +3,12 @@ package org.openfitnessframework.off.evaluator.server.cli;
 import java.io.OutputStream;
 import java.time.Clock;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import org.openfitnessframework.off.evaluator.server.logging.LogSettings;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 
@@ -56,12 +61,15 @@ public final class Ova implements Runnable {
    * @param args arguments
    */
   public static void main(String[] args) {
-    if (args.length > 0 && (args[0].equals("evaluate") || args[0].equals("policy"))) {
-      // stdout carries the result of ova evaluate and ova policy; log lines go to stderr
+    if (args.length == 0 || !args[0].equals("serve")) {
+      // only ova serve logs on stdout; every other command's stdout carries its results
       System.setProperty(LOG_TARGET, "System.err");
     }
-    int code = commandLine(System.getenv(), System.out).execute(args);
-    // ova serve returns only after shutdown has begun; exit explicitly only on failure
+    int code = commandLine(System.getenv(), System.out, LogSettings::flush).execute(args);
+    // ova serve returns only after shutdown has begun, and flushes its log lines itself
+    if (args.length == 0 || !args[0].equals("serve") || code != 0) {
+      LogSettings.flush();
+    }
     if (code != 0) {
       System.exit(code);
     }
@@ -85,13 +93,28 @@ public final class Ova implements Runnable {
    * @return the command line
    */
   public static CommandLine commandLine(Map<String, String> environment, OutputStream stdout) {
+    return commandLine(environment, stdout, () -> {});
+  }
+
+  /**
+   * Creates the command line; {@code OVA_LOG_LEVEL} is checked and applied before any command runs
+   * (PROJ-13, AC-4).
+   *
+   * @param environment environment variables the commands read their settings from
+   * @param stdout where {@code ova evaluate} and {@code ova policy} write their results
+   * @param afterServe runs when {@code ova serve} has stopped, e.g. to write queued log lines
+   * @return the command line
+   */
+  static CommandLine commandLine(
+      Map<String, String> environment, OutputStream stdout, Runnable afterServe) {
     CommandLine.IFactory defaults = CommandLine.defaultFactory();
     CommandLine.IFactory factory =
         new CommandLine.IFactory() {
           @Override
           public <K> K create(Class<K> type) throws Exception {
             if (type == ServeCommand.class) {
-              return type.cast(new ServeCommand(environment));
+              return type.cast(
+                  new ServeCommand(environment, Clock.systemUTC(), UUID::randomUUID, afterServe));
             }
             if (type == MigrateCommand.class) {
               return type.cast(new MigrateCommand(environment));
@@ -118,8 +141,44 @@ public final class Ova implements Runnable {
             return defaults.create(type);
           }
         };
-    return new CommandLine(new Ova(), factory);
+    CommandLine commandLine = new CommandLine(new Ova(), factory);
+    commandLine.setExecutionStrategy(parseResult -> {
+      Integer help = CommandLine.executeHelpRequest(parseResult);
+      if (help != null) {
+        return help;
+      }
+      Optional<String> level = LogSettings.level(environment);
+      if (level.isEmpty()) {
+        CommandLine.ParseResult sub = parseResult.subcommand();
+        String name = sub == null ? "ova" : sub.commandSpec().name();
+        if (LOGGING_COMMANDS.contains(name)) {
+          LOG.atError()
+              .setMessage("config.invalid")
+              .addKeyValue("command", name)
+              .addKeyValue("setting", LogSettings.LEVEL)
+              .addKeyValue("problem", LogSettings.LEVEL + " " + LogSettings.PROBLEM)
+              .log();
+        } else {
+          parseResult
+              .commandSpec()
+              .commandLine()
+              .getErr()
+              .println("ova " + name + ": " + LogSettings.LEVEL + " " + LogSettings.PROBLEM);
+        }
+        return INVALID;
+      }
+      if (environment.containsKey(LogSettings.LEVEL)) {
+        LogSettings.apply(level.get());
+      }
+      return new CommandLine.RunLast().execute(parseResult);
+    });
+    return commandLine;
   }
+
+  /** The commands that log JSON lines; the others write readable messages (AC-3). */
+  static final Set<String> LOGGING_COMMANDS = Set.of("serve", "migrate", "pseudonymise");
+
+  private static final Logger LOG = LoggerFactory.getLogger(Ova.class);
 
   /** Version from the JAR manifest. */
   static final class Version implements CommandLine.IVersionProvider {

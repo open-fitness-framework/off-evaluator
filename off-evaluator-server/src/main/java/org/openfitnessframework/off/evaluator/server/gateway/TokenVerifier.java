@@ -68,9 +68,13 @@ public final class TokenVerifier {
   public Authentication authenticate(@org.jspecify.annotations.Nullable String authorization) {
     Authentication result = check(authorization);
     switch (result) {
-      case Authentication.Refused refused -> LOG.info("gateway token refused: {}", refused.check());
+      case Authentication.Refused refused ->
+          LOG.atInfo()
+              .setMessage("gateway.token.refused")
+              .addKeyValue("check", refused.check())
+              .log();
       case Authentication.KeysUnavailable unavailable ->
-          LOG.warn("gateway token not checked: no gateway JWKS younger than the maximum age");
+          LOG.atWarn().setMessage("gateway.token.unchecked").log();
       case Authentication.Authenticated authenticated -> {
         // nothing to log
       }

@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.evaluator.fetch.FetchResult;
 import org.openfitnessframework.off.evaluator.fetch.Fetcher;
@@ -33,10 +34,20 @@ public final class GatewayKeys implements AutoCloseable {
 
   private static final Logger LOG = LoggerFactory.getLogger(GatewayKeys.class);
 
+  /** Result of a fetch that cached a new copy. */
+  public static final String FETCHED = "fetched";
+
+  /** Result of a fetch that got no answer or not a 2xx answer. */
+  public static final String FAILED = "failed";
+
+  /** Result of a fetch whose answer is not a public JWKS. */
+  public static final String REFUSED = "refused";
+
   private final URI url;
   private final Duration maxAge;
   private final Fetcher fetcher;
   private final Clock clock;
+  private final Consumer<String> fetches;
   private final ReentrantLock demand = new ReentrantLock();
   private volatile @Nullable Snapshot snapshot;
   private @Nullable Instant lastExtraFetch;
@@ -51,6 +62,21 @@ public final class GatewayKeys implements AutoCloseable {
    * @param clock the clock for ages and the extra fetch interval
    */
   public GatewayKeys(URI url, Duration maxAge, Fetcher fetcher, Clock clock) {
+    this(url, maxAge, fetcher, clock, result -> {});
+  }
+
+  /**
+   * Creates the cache without fetching; each fetch's result goes to the metrics (PROJ-13).
+   *
+   * @param url the JWKS URL
+   * @param maxAge how long a fetched copy is used
+   * @param fetcher the Section 13 fetcher
+   * @param clock the clock for ages and the extra fetch interval
+   * @param fetches receives {@link #FETCHED}, {@link #FAILED} or {@link #REFUSED} per fetch
+   */
+  public GatewayKeys(
+      URI url, Duration maxAge, Fetcher fetcher, Clock clock, Consumer<String> fetches) {
+    this.fetches = Objects.requireNonNull(fetches, "fetches");
     this.url = Objects.requireNonNull(url, "url");
     this.maxAge = Objects.requireNonNull(maxAge, "maxAge");
     this.fetcher = Objects.requireNonNull(fetcher, "fetcher");
@@ -119,20 +145,30 @@ public final class GatewayKeys implements AutoCloseable {
     FetchResult result = fetcher.get(url, "application/jwk-set+json, application/json");
     if (!(result instanceof FetchResult.Fetched fetched)) {
       FetchResult.Failed failed = (FetchResult.Failed) result;
-      LOG.warn(
-          "gateway JWKS fetch failed: {}{} ({})",
-          failed.failure(),
-          failed.status() == 0 ? "" : " " + failed.status(),
-          printable(url));
+      var event =
+          LOG.atWarn()
+              .setMessage("gateway.jwks.failed")
+              .addKeyValue("failure", failed.failure().name());
+      if (failed.status() != 0) {
+        event = event.addKeyValue("status", failed.status());
+      }
+      event.addKeyValue("url", url).log();
+      fetches.accept(FAILED);
       return false;
     }
     Optional<List<GatewayKey>> keys = JwksReader.read(fetched.body());
     if (keys.isEmpty()) {
-      LOG.warn("gateway JWKS refused: not a public JWKS ({})", printable(url));
+      LOG.atWarn().setMessage("gateway.jwks.refused").addKeyValue("url", url).log();
+      fetches.accept(REFUSED);
       return false;
     }
     snapshot = new Snapshot(keys.get(), clock.instant());
-    LOG.info("gateway JWKS fetched: {} usable key(s) ({})", keys.get().size(), printable(url));
+    LOG.atInfo()
+        .setMessage("gateway.jwks.fetched")
+        .addKeyValue("keys", keys.get().size())
+        .addKeyValue("url", url)
+        .log();
+    fetches.accept(FETCHED);
     return true;
   }
 
@@ -140,7 +176,9 @@ public final class GatewayKeys implements AutoCloseable {
     try {
       refresh();
     } catch (RuntimeException e) {
-      LOG.warn("gateway JWKS fetch failed: {}", e.getClass().getSimpleName());
+      // AC-7: an unexpected error outside a request, with its frames and never its message
+      LOG.atError().setMessage("gateway.jwks.error").setCause(e).log();
+      fetches.accept(FAILED);
     }
   }
 

@@ -63,8 +63,29 @@ public final class OvaServer {
    * @return the configured server
    */
   public static Javalin create(int port, HealthApi health, byte[] openApiJson, SignedInApi api) {
+    return create(port, health, openApiJson, api, RequestObservation.plain());
+  }
+
+  /**
+   * Creates the server with request ids, the access log and the HTTP metrics (PROJ-13).
+   *
+   * @param port TCP port, {@code 0} for any free port
+   * @param health {@code /livez}, {@code /readyz} and {@code /health}
+   * @param openApiJson the OpenAPI document as JSON
+   * @param api the signed-in API
+   * @param observation request ids, {@code http.request} and the HTTP metrics
+   * @return the configured server
+   */
+  public static Javalin create(
+      int port,
+      HealthApi health,
+      byte[] openApiJson,
+      SignedInApi api,
+      RequestObservation observation) {
     byte[] document = openApiJson.clone();
     return Javalin.create(config -> {
+      config.routes.before(observation::begin);
+      config.requestLogger.http((ctx, millis) -> observation.end(ctx));
       config.startup.showJavalinBanner = false;
       config.startup.showOldJavalinVersionWarning = false;
       config.concurrency.useVirtualThreads = true;
@@ -73,12 +94,17 @@ public final class OvaServer {
       health.register(config.routes);
       config.routes.get(
           "/openapi.json", ctx -> ctx.status(HttpStatus.OK).contentType(JSON).result(document));
-      api.register(config.routes);
+      api.register(config.routes, observation.metrics());
       config.routes.exception(
           Exception.class,
           (e, ctx) -> {
-            // only the type: messages can quote request content
-            LOG.error("unexpected error in {}: {}", ctx.method(), e.getClass().getName());
+            // AC-7: class and frames only; messages can quote request or policy content
+            LOG.atError()
+                .setMessage("http.unexpected-error")
+                .addKeyValue("method", ctx.method().name())
+                .addKeyValue("route", RequestObservation.route(ctx))
+                .setCause(e)
+                .log();
             api.internalError(ctx);
           });
     });

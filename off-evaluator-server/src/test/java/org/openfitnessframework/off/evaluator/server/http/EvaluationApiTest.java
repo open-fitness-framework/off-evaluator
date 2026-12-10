@@ -43,6 +43,7 @@ import org.openfitnessframework.off.evaluator.resolve.Resolver;
 import org.openfitnessframework.off.evaluator.resolve.ResolverSettings;
 import org.openfitnessframework.off.evaluator.resolve.StoreTrustPolicies;
 import org.openfitnessframework.off.evaluator.server.Appendix;
+import org.openfitnessframework.off.evaluator.server.LogCapture;
 import org.openfitnessframework.off.evaluator.server.MutableClock;
 import org.openfitnessframework.off.evaluator.server.TestDatabase;
 import org.openfitnessframework.off.evaluator.server.TestGateway;
@@ -50,6 +51,7 @@ import org.openfitnessframework.off.evaluator.server.cli.Ova;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewayKeys;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewaySettings;
 import org.openfitnessframework.off.evaluator.server.gateway.TokenVerifier;
+import org.openfitnessframework.off.evaluator.server.logging.JsonLineEncoder;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -533,7 +535,7 @@ class EvaluationApiTest {
   void ac43OneLogLinePerEvaluationWithoutContent() {
     Logger logger = (Logger) LoggerFactory.getLogger(SignedInApi.class);
     Logger evaluationLogger = (Logger) LoggerFactory.getLogger(EvaluationApi.class);
-    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    ListAppender<ILoggingEvent> appender = LogCapture.listAppender();
     appender.start();
     logger.addAppender(appender);
     evaluationLogger.addAppender(appender);
@@ -546,16 +548,22 @@ class EvaluationApiTest {
       logger.detachAppender(appender);
       evaluationLogger.detachAppender(appender);
     }
-    List<String> lines = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
-    assertThat(lines)
-        .containsExactly(
-            lines.get(0),
-            "evaluation refused problem=UNSUPPORTED_MEDIA_TYPE",
-            "evaluation refused problem=AUTHENTICATION_FAILED");
+    List<String> lines =
+        appender.list.stream()
+            .map(JsonLineEncoder::line)
+            .map(l -> l.replaceFirst("^\\{\"ts\":\"[^\"]+\",", "{"))
+            .toList();
+    assertThat(lines).hasSize(3);
     assertThat(lines.get(0))
         .matches(
-            "evaluation evaluationStatus=error result=null errors=\\[INVALID_REQUEST\\] reports=0"
-                + " resolvedBytes=0 durationMs=\\d+");
+            "\\{\"level\":\"INFO\",\"event\":\"evaluation.decided\",\"requestId\":\"[^\"]+\","
+                + "\"id\":\"[^\"]+\",\"kind\":\"supplied\",\"evaluationStatus\":\"error\","
+                + "\"result\":null,\"errors\":\\[\"INVALID_REQUEST\"\\],\"reports\":0,"
+                + "\"resolvedBytes\":0,\"durationMs\":\\d+}");
+    assertThat(lines.get(1))
+        .contains("\"event\":\"evaluation.refused\"")
+        .contains("\"code\":\"UNSUPPORTED_MEDIA_TYPE\"");
+    assertThat(lines.get(2)).contains("\"code\":\"AUTHENTICATION_FAILED\"");
     assertThat(String.join("\n", lines)).doesNotContain(org).doesNotContain("\"x\"");
   }
 

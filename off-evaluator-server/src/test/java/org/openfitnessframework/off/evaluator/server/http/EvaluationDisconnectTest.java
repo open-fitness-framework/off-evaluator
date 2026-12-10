@@ -49,12 +49,14 @@ import org.openfitnessframework.off.evaluator.resolve.Resolver;
 import org.openfitnessframework.off.evaluator.resolve.ResolverSettings;
 import org.openfitnessframework.off.evaluator.resolve.StoreTrustPolicies;
 import org.openfitnessframework.off.evaluator.server.Appendix;
+import org.openfitnessframework.off.evaluator.server.LogCapture;
 import org.openfitnessframework.off.evaluator.server.MutableClock;
 import org.openfitnessframework.off.evaluator.server.TestDatabase;
 import org.openfitnessframework.off.evaluator.server.TestGateway;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewayKeys;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewaySettings;
 import org.openfitnessframework.off.evaluator.server.gateway.TokenVerifier;
+import org.openfitnessframework.off.evaluator.server.logging.JsonLineEncoder;
 import org.slf4j.LoggerFactory;
 
 /** EC-6: a caller who closes the connection during an evaluation cancels its fetches and bytes. */
@@ -136,7 +138,7 @@ class EvaluationDisconnectTest {
 
   @Test
   void ec6ClosingTheConnectionCancelsTheFetchesAndReleasesTheBytes() throws Exception {
-    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    ListAppender<ILoggingEvent> appender = LogCapture.listAppender();
     appender.start();
     Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
     root.addAppender(appender);
@@ -171,8 +173,10 @@ class EvaluationDisconnectTest {
           () ->
               appender.list.stream()
                   .anyMatch(e ->
-                      e.getFormattedMessage()
-                          .matches("evaluation cancelled reason=caller-closed durationMs=\\d+")),
+                      JsonLineEncoder.line(e)
+                          .matches(
+                              ".*\"event\":\"evaluation.cancelled\",\"requestId\":\"[^\"]+\","
+                                  + "\"reason\":\"caller-closed\",\"durationMs\":\\d+}")),
           "one log line for the cancelled evaluation");
       assertThat(ofc.finished.get()).isFalse();
       assertThat(appender.list)

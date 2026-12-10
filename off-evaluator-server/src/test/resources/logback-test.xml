@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Tests: every event at every level is checked against the catalogue (CatalogueAppender, PROJ-13 AC-14);
+  only WARN and above reach the console, as JSON lines.
+-->
+<configuration>
+  <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
+  <turboFilter class="org.openfitnessframework.off.evaluator.server.logging.LibraryFilter"/>
+  <appender name="CATALOGUE" class="org.openfitnessframework.off.evaluator.server.logging.CatalogueAppender"/>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+      <level>WARN</level>
+    </filter>
+    <encoder class="org.openfitnessframework.off.evaluator.server.logging.JsonLineEncoder"/>
+  </appender>
+  <root level="DEBUG">
+    <appender-ref ref="CATALOGUE"/>
+    <appender-ref ref="CONSOLE"/>
+  </root>
+</configuration>

@@ -42,6 +42,7 @@ import org.openfitnessframework.off.evaluator.server.TestPolicies;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewayKeys;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewaySettings;
 import org.openfitnessframework.off.evaluator.server.gateway.TokenVerifier;
+import org.openfitnessframework.off.evaluator.server.logging.JsonLineEncoder;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
@@ -252,8 +253,9 @@ class SignedInApiTest {
     } finally {
       root.detachAppender(logs);
     }
-    List<String> lines = logs.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
-    assertThat(lines).anyMatch(l -> l.startsWith("gateway token refused: expired"));
+    List<String> lines = logs.list.stream().map(JsonLineEncoder::line).toList();
+    assertThat(lines)
+        .anyMatch(l -> l.contains("\"event\":\"gateway.token.refused\",\"check\":\"expired\""));
     for (String line : lines) {
       for (String token : tokens) {
         String[] parts = token.split("\\.", -1);

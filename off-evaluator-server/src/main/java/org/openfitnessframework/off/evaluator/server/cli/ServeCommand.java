@@ -1,12 +1,14 @@
 package org.openfitnessframework.off.evaluator.server.cli;
 
 import io.javalin.Javalin;
+import java.io.IOException;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -34,6 +36,7 @@ import org.openfitnessframework.off.evaluator.server.config.FetchConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.GatewayConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.HealthConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.HealthSettings;
+import org.openfitnessframework.off.evaluator.server.config.MetricsConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.ResolveConfiguration;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewayKeys;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewaySettings;
@@ -50,7 +53,12 @@ import org.openfitnessframework.off.evaluator.server.http.HealthApi;
 import org.openfitnessframework.off.evaluator.server.http.OpenApiDocument;
 import org.openfitnessframework.off.evaluator.server.http.OvaServer;
 import org.openfitnessframework.off.evaluator.server.http.ProblemCatalogue;
+import org.openfitnessframework.off.evaluator.server.http.RequestObservation;
 import org.openfitnessframework.off.evaluator.server.http.SignedInApi;
+import org.openfitnessframework.off.evaluator.server.metrics.ManagementServer;
+import org.openfitnessframework.off.evaluator.server.metrics.OvaMetrics;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -68,7 +76,9 @@ import picocli.CommandLine.Option;
           + " for evaluations OVA_DEFINITIONS_DIR, OVA_EVALUATOR_ID,"
           + " OVA_EVALUATION_MAX_BODY_BYTES, OVA_EVALUATION_MEMORY_BYTES and"
           + " OVA_EVALUATION_MAX_TOTAL_BYTES;"
-          + " for /health HEALTH_TOKEN_FILE (HEALTH_TOKEN is refused).",
+          + " for /health HEALTH_TOKEN_FILE (HEALTH_TOKEN is refused);"
+          + " OVA_LOG_LEVEL; for metrics OVA_METRICS_ENABLED and OVA_METRICS_PORT.",
+      "Writes one JSON object per line on stdout.",
       "Example: ova serve --port 8080"
     },
     exitCodeListHeading = "%nExit codes:%n",
@@ -88,6 +98,10 @@ final class ServeCommand implements Callable<Integer> {
   private volatile @Nullable GatewayKeys gatewayKeys;
   private volatile @Nullable HealthChecks health;
   private volatile @Nullable Resolver resolver;
+  private volatile @Nullable ManagementServer management;
+  private final Runnable afterStop;
+
+  private static final Logger LOG = LoggerFactory.getLogger(ServeCommand.class);
 
   @CommandLine.Spec CommandLine.Model.@Nullable CommandSpec spec;
 
@@ -106,6 +120,20 @@ final class ServeCommand implements Callable<Integer> {
   }
 
   ServeCommand(Map<String, String> environment, Clock clock, Supplier<UUID> uuids) {
+    this(environment, clock, uuids, () -> {});
+  }
+
+  /**
+   * Creates the command.
+   *
+   * @param environment the environment
+   * @param clock the clock
+   * @param uuids decision ids
+   * @param afterStop runs at the end of the shutdown, e.g. to write the log lines still queued
+   */
+  ServeCommand(
+      Map<String, String> environment, Clock clock, Supplier<UUID> uuids, Runnable afterStop) {
+    this.afterStop = afterStop;
     this.environment = environment;
     this.clock = clock;
     this.uuids = uuids;
@@ -113,28 +141,39 @@ final class ServeCommand implements Callable<Integer> {
 
   @Override
   public Integer call() throws InterruptedException {
-    CommandLine commandLine = Objects.requireNonNull(spec).commandLine();
     DatabaseSettings database;
     FetchRules fetchRules;
     Optional<GatewaySettings> gateway;
     ResolverSettings resolverSettings;
     HealthSettings healthSettings;
     EvaluationConfiguration.Settings evaluationSettings;
+    OptionalInt metricsPort;
     try {
-      healthSettings =
-          HealthConfiguration.fromEnvironment(
-              environment, warning -> commandLine.getErr().println("ova serve: " + warning));
+      healthSettings = HealthConfiguration.fromEnvironment(environment, CommandEvents::warning);
       database = DatabaseConfiguration.fromEnvironment(environment);
       fetchRules = FetchConfiguration.fromEnvironment(environment);
       gateway = GatewayConfiguration.fromEnvironment(environment, fetchRules);
       resolverSettings = ResolveConfiguration.fromEnvironment(environment, fetchRules);
       evaluationSettings = EvaluationConfiguration.fromEnvironment(environment);
+      metricsPort = MetricsConfiguration.fromEnvironment(environment, port);
     } catch (ConfigurationException e) {
-      commandLine.getErr().println("ova serve: " + e.getMessage());
+      CommandEvents.invalid("serve", Objects.requireNonNullElse(e.getMessage(), ""));
       return Ova.INVALID;
     }
+    OvaMetrics metrics = new OvaMetrics(healthSettings.version(), healthSettings.commit());
+    ManagementServer managementServer = null;
+    if (metricsPort.isPresent()) {
+      // AC-17: bound before anything else starts, so that a busy port stops the start
+      try {
+        managementServer = ManagementServer.start(metricsPort.getAsInt(), metrics.registry());
+      } catch (IOException e) {
+        startFailed(MetricsConfiguration.PORT, metricsPort.getAsInt());
+        return Ova.FAILED;
+      }
+      metrics.registerJvm();
+    }
     DatabaseReadiness pool = new DatabaseReadiness(database);
-    PolicyStore store = new PolicyStore(pool.dataSource(), clock, UUID::randomUUID);
+    PolicyStore store = new PolicyStore(pool.dataSource(), clock, UUID::randomUUID, metrics);
     resolver =
         new Resolver(
             resolverSettings,
@@ -142,7 +181,8 @@ final class ServeCommand implements Callable<Integer> {
             HostResolver.SYSTEM,
             new StoreTrustPolicies(store),
             clock,
-            evaluationSettings.maxTotalBytes());
+            evaluationSettings.maxTotalBytes(),
+            metrics);
     EvaluationService evaluations =
         new EvaluationService(
             Objects.requireNonNull(resolver),
@@ -151,21 +191,16 @@ final class ServeCommand implements Callable<Integer> {
             new Evaluator(evaluationSettings.evaluatorId(), healthSettings.version()),
             clock,
             uuids);
+    ByteBudget budget =
+        new ByteBudget(evaluationSettings.memoryBytes(), ByteBudget.DEFAULT_MAX_WAIT, metrics);
     EvaluationApi evaluationApi =
-        new EvaluationApi(
-            evaluations,
-            new ByteBudget(evaluationSettings.memoryBytes(), ByteBudget.DEFAULT_MAX_WAIT),
-            evaluationSettings.maxBodyBytes());
+        new EvaluationApi(evaluations, budget, evaluationSettings.maxBodyBytes(), metrics);
     SupportedSet definitions = evaluationSettings.definitions();
-    commandLine
-        .getErr()
-        .println(
-            "ova serve: "
-                + definitions.size()
-                + " supported assertion definitions, "
-                + definitions.pluginCount()
-                + " with the built-in plug-in"
-                + (definitions.size() == 0 ? "; no assertion definition is supported" : ""));
+    Resolver started = Objects.requireNonNull(resolver);
+    metrics.budget(budget::used, budget.capacity());
+    metrics.cache(started::cacheBytes);
+    metrics.pool(pool::poolState);
+    metrics.definitions(definitions.size());
     GatewayKeys keys = null;
     TokenVerifier verifier = null;
     List<HealthComponent> components = new ArrayList<>();
@@ -174,7 +209,12 @@ final class ServeCommand implements Callable<Integer> {
       GatewaySettings settings = gateway.get();
       keys =
           new GatewayKeys(
-              settings.jwksUrl(), settings.jwksMaxAge(), new Fetcher(fetchRules), clock);
+              settings.jwksUrl(),
+              settings.jwksMaxAge(),
+              new Fetcher(fetchRules),
+              clock,
+              metrics::jwksFetch);
+      metrics.jwksAge(keys::fetchedAt, clock);
       verifier = new TokenVerifier(settings, keys, clock);
       components.add(new GatewayJwksComponent(keys::hasUsableCopy));
     }
@@ -203,14 +243,21 @@ final class ServeCommand implements Callable<Integer> {
                               fetchRules,
                               HostResolver.SYSTEM,
                               resolverSettings.ofc(),
-                              definitions))))
+                              definitions,
+                              metrics),
+                          metrics)),
+                  new RequestObservation(UUID::randomUUID, metrics))
               .start();
     } catch (RuntimeException e) {
       checks.close();
       pool.close();
-      commandLine.getErr().println("ova serve: could not start on port " + port);
+      if (managementServer != null) {
+        managementServer.close();
+      }
+      startFailed(null, port);
       return Ova.FAILED;
     }
+    management = managementServer;
     server = app;
     readiness = pool;
     health = checks;
@@ -220,16 +267,41 @@ final class ServeCommand implements Callable<Integer> {
       gatewayKeys = keys;
     }
     Runtime.getRuntime().addShutdownHook(new Thread(this::stop, "ova-shutdown"));
-    commandLine
-        .getErr()
-        .println(
-            "ova serve: listening on port "
-                + app.port()
-                + (keys == null
-                    ? "; no gateway configured, signed-in endpoints answer 503"
-                    : "; gateway sign-in on"));
+    LOG.atInfo()
+        .setMessage("serve.started")
+        .addKeyValue("version", healthSettings.version())
+        .addKeyValue("commit", healthSettings.commit())
+        .addKeyValue("apiPort", app.port())
+        .addKeyValue("metricsPort", managementServer == null ? null : managementServer.port())
+        .addKeyValue("definitions", definitions.size())
+        .addKeyValue("pluginDefinitions", definitions.pluginCount())
+        .addKeyValue("gateway", keys != null)
+        .log();
     stopped.await();
     return 0;
+  }
+
+  /**
+   * {@code serve.start-failed}: a port cannot be bound (AC-1, AC-17).
+   *
+   * @param setting {@code OVA_METRICS_PORT} for the management port, {@code null} for the API port
+   *     ({@code --port})
+   * @param boundPort the port
+   */
+  private static void startFailed(@Nullable String setting, int boundPort) {
+    LOG.atError()
+        .setMessage("serve.start-failed")
+        .addKeyValue("reason", "port-unavailable")
+        .addKeyValue("listener", setting == null ? "api" : "management")
+        .addKeyValue("setting", setting == null ? "--port" : setting)
+        .addKeyValue("port", boundPort)
+        .log();
+  }
+
+  /** Port of the management server, once started; for tests. */
+  int metricsPort() {
+    ManagementServer m = management;
+    return m == null ? -1 : m.port();
   }
 
   /** Port the server listens on, once started; for tests. */
@@ -247,7 +319,12 @@ final class ServeCommand implements Callable<Integer> {
   void stop() {
     Javalin app = server;
     if (app != null) {
+      LOG.atInfo().setMessage("serve.stopping").log();
       app.stop();
+    }
+    ManagementServer m = management;
+    if (m != null) {
+      m.close();
     }
     GatewayKeys keys = gatewayKeys;
     if (keys != null) {
@@ -262,5 +339,8 @@ final class ServeCommand implements Callable<Integer> {
       pool.close();
     }
     stopped.countDown();
+    if (app != null) {
+      afterStop.run();
+    }
   }
 }

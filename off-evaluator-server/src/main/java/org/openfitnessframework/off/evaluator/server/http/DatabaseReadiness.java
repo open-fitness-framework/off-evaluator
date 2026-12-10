@@ -2,10 +2,13 @@ package org.openfitnessframework.off.evaluator.server.http;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.HikariPoolMXBean;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Optional;
 import javax.sql.DataSource;
 import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
+import org.openfitnessframework.off.evaluator.server.metrics.OvaMetrics;
 
 /**
  * Readiness of the policy store: a pooled connection that answers within the time limit. The pool
@@ -60,6 +63,23 @@ public final class DatabaseReadiness implements ReadinessCheck, AutoCloseable {
    */
   public DataSource dataSource() {
     return dataSource;
+  }
+
+  /**
+   * The pool's connections, for {@code ova_db_pool_connections} (PROJ-13).
+   *
+   * @return active, idle and pending; empty while the pool is not running
+   */
+  public Optional<OvaMetrics.PoolState> poolState() {
+    HikariPoolMXBean bean = dataSource.isClosed() ? null : dataSource.getHikariPoolMXBean();
+    if (bean == null) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        new OvaMetrics.PoolState(
+            bean.getActiveConnections(),
+            bean.getIdleConnections(),
+            bean.getThreadsAwaitingConnection()));
   }
 
   @Override
