@@ -107,6 +107,8 @@
     <maven-resources-plugin.version>3.5.0</maven-resources-plugin.version>
     <spotless-maven-plugin.version>3.12.0</spotless-maven-plugin.version>
     <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
+    <!-- SBOM of the runnable JAR, run by the release component (.factory/release.json, jar.sbom) -->
+    <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
   </properties>
 
   <dependencyManagement>
@@ -268,6 +270,25 @@
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-compiler-plugin</artifactId>
           <version>${maven-compiler-plugin.version}</version>
+        </plugin>
+        <plugin>
+          <!--
+            CycloneDX SBOM (JSON) with the runtime dependencies only:
+            <module>/target/<artifactId>-<version>-cyclonedx.json. Not bound to a phase; the release
+            component runs makeBom for off-evaluator-server (.factory/release.json, jar.sbom).
+          -->
+          <groupId>org.cyclonedx</groupId>
+          <artifactId>cyclonedx-maven-plugin</artifactId>
+          <version>${cyclonedx-maven-plugin.version}</version>
+          <configuration>
+            <outputFormat>json</outputFormat>
+            <outputName>${project.artifactId}-${project.version}-cyclonedx</outputName>
+            <includeCompileScope>true</includeCompileScope>
+            <includeRuntimeScope>true</includeRuntimeScope>
+            <includeProvidedScope>false</includeProvidedScope>
+            <includeSystemScope>false</includeSystemScope>
+            <includeTestScope>false</includeTestScope>
+          </configuration>
         </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>

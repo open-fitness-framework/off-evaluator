@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Tests a release image (PROJ-10 AC-6): the image as it will be published, by digest.
+#
+#   scripts/release/test-image <image reference> <version> <commit>
+#
+# Called by the release component as image.test (.factory/release.json) with the image from the job's
+# own registry (IMAGE with digest). Runs the same E2E tests as the delivery pipeline against exactly
+# this image:
+# 1. starts deploy/compose.test.yml with IMAGE=<image reference> (migrate step, stub hosts,
+#    mem_limit: 1g) and waits for /livez and /readyz;
+# 2. runs the "e2e" command of .factory/setup.json with BASE_URL, IMAGE and GITHUB_SHA=<commit>
+#    (the health E2E test compares the image's labels and the commit with /health).
+# The OCI labels themselves are checked by the component before this script runs.
+# Needs Docker with Compose and a JDK. Prints the logs of the test environment on failure and always
+# stops it at the end. Any failure exits non-zero and so stops the release before the approval.
+set -euo pipefail
+
+if [ $# -ne 3 ]; then
+  echo "usage: $0 <image reference> <version> <commit>" >&2
+  exit 2
+fi
+IMAGE=$1
+VERSION=$2
+COMMIT=$3
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$ROOT"
+BASE_URL=http://localhost:8080
+SERVICES=deploy/compose.test.yml
+export COMPOSE_PROJECT_NAME=factory-test
+
+error() {
+  echo "ERROR: $1" >&2
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::error::$1" >&2; fi
+  exit 1
+}
+
+dc() { IMAGE="$IMAGE" docker compose -f "$SERVICES" "$@"; }
+cleanup() {
+  local code=$?
+  if [ $code -ne 0 ]; then
+    echo "== logs of the test environment" >&2
+    dc logs --no-color --tail 200 >&2 || true
+  fi
+  dc down -v --remove-orphans >/dev/null 2>&1 || true
+  exit $code
+}
+
+echo "== image $IMAGE (version $VERSION, commit $COMMIT)" >&2
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  docker pull -q "$IMAGE" >/dev/null
+fi
+
+echo "== test environment ($SERVICES)" >&2
+trap cleanup EXIT
+dc up -d
+for path in livez readyz; do
+  ok=0
+  for _ in $(seq 1 90); do
+    if curl -fsS -m 5 -o /dev/null "$BASE_URL/$path" 2>/dev/null; then
+      ok=1
+      break
+    fi
+    sleep 2
+  done
+  [ $ok -eq 1 ] || error "/$path did not answer 200"
+done
+
+echo "== E2E tests" >&2
+E2E=$(python3 -c 'import json; print(json.load(open(".factory/setup.json"))["e2e"])')
+BASE_URL="$BASE_URL" IMAGE="$IMAGE" GITHUB_SHA="$COMMIT" bash -c "$E2E" >&2
+echo "== image $IMAGE passed" >&2
