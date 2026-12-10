@@ -17,7 +17,7 @@ import org.openfitnessframework.off.core.json.JsonValue;
 import org.openfitnessframework.off.evaluator.definition.AttributeCompletenessPlugin;
 
 /** {@code info}: what this adapter implements (AC-16). */
-final class Info {
+final class AdapterInfo {
 
   /** The adapter protocol version of off-conformance this adapter implements. */
   static final int PROTOCOL_VERSION = 1;
@@ -31,7 +31,7 @@ final class Info {
   /** The OVA's version: the Maven project version, written into a resource at build time. */
   static final String VERSION = version();
 
-  private Info() {}
+  private AdapterInfo() {}
 
   static JsonObject info() {
     Map<String, JsonValue> members = new LinkedHashMap<>();
@@ -54,7 +54,7 @@ final class Info {
   }
 
   private static String version() {
-    try (InputStream in = Info.class.getResourceAsStream("version.properties")) {
+    try (InputStream in = AdapterInfo.class.getResourceAsStream("version.properties")) {
       if (in == null) {
         throw new IllegalStateException("version.properties is missing");
       }

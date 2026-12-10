@@ -62,7 +62,7 @@ final class Adapter {
       out = outPath(command.matchedOptionValue("--out", ""));
       byte[] result =
           name.equals(INFO)
-              ? Info.json()
+              ? AdapterInfo.json()
               : CaseEvaluation.run(
                   CaseDirectory.open(casePath(command.matchedOptionValue("--case", ""))));
       // only a file this run opened (and so truncated) is removed after a failure

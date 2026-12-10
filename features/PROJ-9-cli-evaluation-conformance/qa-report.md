@@ -57,7 +57,7 @@
 - ✅ EC-8: no case was skipped for definition support in 0.3.0.dev1. Such a skip would be listed under "Skipped" in the runner's report and does not fail the workflow.
 
 ## Bugs
-- None open. Found and fixed while building: the decision's `request` must equal the case's `inputs.request` (the index `id`), while PROJ-7 pins the request by its own `id`. Eight end-to-end cases failed until the adapter passed the index `id` (see design.md, Implementation).
+- None open. Found and fixed: the PR's Java 25 check failed because Error Prone on Java 25 flags the adapter class name `Info` (clash with `java.lang.ProcessHandle.Info`); it is now `AdapterInfo`. Also found and fixed while building: the decision's `request` must equal the case's `inputs.request` (the index `id`), while PROJ-7 pins the request by its own `id`. Eight end-to-end cases failed until the adapter passed the index `id` (see design.md, Implementation).
 
 ## Security
 - No file content, policy content or key material on stderr. Messages name files and off-core codes only, and internal errors name only the exception class.
@@ -66,7 +66,7 @@
 - No key, JWS or token is committed. Keys are generated in the tests.
 
 ## Automated Tests
-- `./mvnw -B spotless:check` green. `./mvnw -B verify` green: core 241, server 190, adapter 32 tests, and the coverage gates of all three modules are met.
+- `./mvnw -B spotless:check` green. `./mvnw -B verify` green on Java 21 and on Java 25 (Temurin 25.0.5.1): core 241, server 190, adapter 32 tests, and the coverage gates of all three modules are met.
 - actionlint, hadolint and compose config are green.
 - off-conformance 0.3.0.dev1 `--class core-evaluator`: exit `0` (see AC-27).
 - Reproducibility: two builds of the adapter JAR give the same SHA-256.
