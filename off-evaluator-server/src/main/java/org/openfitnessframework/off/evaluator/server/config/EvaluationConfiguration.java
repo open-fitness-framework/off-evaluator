@@ -78,24 +78,10 @@ public final class EvaluationConfiguration {
    * @throws ConfigurationException if a value is unusable
    */
   public static Settings fromEnvironment(Map<String, String> environment) {
-    String evaluatorId = value(environment, EVALUATOR_ID);
-    if (evaluatorId == null) {
-      evaluatorId = DEFAULT_EVALUATOR_ID;
-    } else if (!Uris.isAbsolute(evaluatorId)) {
-      throw new ConfigurationException(EVALUATOR_ID + " must be an absolute URI");
-    }
+    String evaluatorId = evaluatorId(environment);
     long maxBody = number(environment, MAX_BODY_BYTES, DEFAULT_MAX_BODY_BYTES);
     long memory = number(environment, MEMORY_BYTES, DEFAULT_MEMORY_BYTES);
-    long total = number(environment, MAX_TOTAL_BYTES, DEFAULT_MAX_TOTAL_BYTES);
-    if (total < MIN_MAX_TOTAL_BYTES || total > LARGEST_MAX_TOTAL_BYTES) {
-      throw new ConfigurationException(
-          MAX_TOTAL_BYTES
-              + " must be from "
-              + MIN_MAX_TOTAL_BYTES
-              + " (16 MiB) to "
-              + LARGEST_MAX_TOTAL_BYTES
-              + " (256 MiB)");
-    }
+    long total = maxTotalBytes(environment);
     if (memory < total + REQUEST_ROOM_BYTES) {
       throw new ConfigurationException(
           MEMORY_BYTES
@@ -112,18 +98,76 @@ public final class EvaluationConfiguration {
     return new Settings(definitions(environment), evaluatorId, maxBody, memory, total);
   }
 
-  private static SupportedSet definitions(Map<String, String> environment) {
-    String folder = value(environment, DEFINITIONS_DIR);
-    if (folder == null) {
-      return SupportedSet.empty();
+  /**
+   * {@code OVA_EVALUATOR_ID}, or its default.
+   *
+   * @param environment environment variables
+   * @return an absolute URI
+   * @throws ConfigurationException if the value is not an absolute URI
+   */
+  public static String evaluatorId(Map<String, String> environment) {
+    String evaluatorId = value(environment, EVALUATOR_ID);
+    if (evaluatorId == null) {
+      return DEFAULT_EVALUATOR_ID;
     }
+    if (!Uris.isAbsolute(evaluatorId)) {
+      throw new ConfigurationException(EVALUATOR_ID + " must be an absolute URI");
+    }
+    return evaluatorId;
+  }
+
+  /**
+   * {@code OVA_EVALUATION_MAX_TOTAL_BYTES}, or its default.
+   *
+   * @param environment environment variables
+   * @return bytes, from 16 MiB to 256 MiB
+   * @throws ConfigurationException if the value is not a whole number in that range
+   */
+  public static long maxTotalBytes(Map<String, String> environment) {
+    long total = number(environment, MAX_TOTAL_BYTES, DEFAULT_MAX_TOTAL_BYTES);
+    if (total < MIN_MAX_TOTAL_BYTES || total > LARGEST_MAX_TOTAL_BYTES) {
+      throw new ConfigurationException(
+          MAX_TOTAL_BYTES
+              + " must be from "
+              + MIN_MAX_TOTAL_BYTES
+              + " (16 MiB) to "
+              + LARGEST_MAX_TOTAL_BYTES
+              + " (256 MiB)");
+    }
+    return total;
+  }
+
+  /**
+   * The supported definitions of a folder, by the rules of {@code OVA_DEFINITIONS_DIR}.
+   *
+   * @param folder the folder
+   * @param name what to call the folder in a message, e.g. {@code OVA_DEFINITIONS_DIR}
+   * @return the definitions
+   * @throws ConfigurationException if the folder or a file in it cannot be used
+   */
+  public static SupportedSet definitions(String folder, String name) {
     try {
       return DefinitionFolder.read(Path.of(folder));
     } catch (InvalidPathException e) {
-      throw new ConfigurationException(DEFINITIONS_DIR + ": not a usable path");
+      throw new ConfigurationException(name + ": not a usable path");
     } catch (DefinitionFolderException e) {
-      throw new ConfigurationException(DEFINITIONS_DIR + ": " + e.getMessage());
+      throw new ConfigurationException(name + ": " + e.getMessage());
     }
+  }
+
+  /**
+   * The value of {@code OVA_DEFINITIONS_DIR}.
+   *
+   * @param environment environment variables
+   * @return the folder; {@code null} if not set
+   */
+  public static @Nullable String definitionsDir(Map<String, String> environment) {
+    return value(environment, DEFINITIONS_DIR);
+  }
+
+  private static SupportedSet definitions(Map<String, String> environment) {
+    String folder = definitionsDir(environment);
+    return folder == null ? SupportedSet.empty() : definitions(folder, DEFINITIONS_DIR);
   }
 
   private static long number(Map<String, String> environment, String name, long fallback) {

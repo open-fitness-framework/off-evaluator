@@ -20,7 +20,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /** The JSON form of evaluation answers and the definitions listing (AC-8, AC-26 to AC-36). */
-final class EvaluationJson {
+public final class EvaluationJson {
 
   private EvaluationJson() {}
 
@@ -39,8 +39,11 @@ final class EvaluationJson {
   /**
    * {@code {"decision": …, "request": …, "record": …}}: the decision's JCS bytes, the request's
    * original bytes when they are strict JSON (else {@code null}), and the record.
+   *
+   * @param decided the evaluation's end
+   * @return the JSON bytes
    */
-  static byte[] answer(EvaluationResult.Decided decided) {
+  public static byte[] answer(EvaluationResult.Decided decided) {
     byte[] decision = Jcs.write(decided.decision()).value();
     byte[] request = decided.requestJson();
     byte[] record = Responses.JSON.writeValueAsBytes(record(decided.record()));
