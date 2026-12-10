@@ -39,6 +39,7 @@ public interface DecisionIds {
    * @return the ids
    */
   static DecisionIds fromRequestDigest() {
-    return request -> REQUEST_DIGEST_PREFIX + request.value().toLowerCase(Locale.ROOT);
+    // off-core's digest values are lower-case hex already
+    return request -> REQUEST_DIGEST_PREFIX + request.value();
   }
 }
