@@ -80,7 +80,7 @@
 
 ### Test environment, limits and documentation
 - [ ] AC-21: Given the test environment (`deploy/compose.test.yml`), then the OVA runs with metrics on and the management port published on the runner; the E2E tests check that every log line of the OVA container is a JSON object with `ts`, `level` and `event`, and that `/metrics` answers with `ova_build_info` naming the image's version.
-- [ ] AC-22: Given the test environment with metrics on (container limit 1 GB, the image's JVM settings), when `/readyz` has first answered `200` and 10 s have passed with no other request, then `process_resident_memory_bytes` from `/metrics` is at most 268,435,456 (256 MiB).
+- [ ] AC-22: Given the test environment with metrics on (container limit 1 GB, the image's JVM settings), when the OVA has received no request other than the probes (`/livez`, `/readyz`) since it started and 10 s have passed since `/readyz` answered `200`, then `process_resident_memory_bytes` from `/metrics` is at most 268,435,456 (256 MiB).
 - [ ] AC-23: Given `docs/operations.md`, then it lists `OVA_LOG_LEVEL`, `OVA_METRICS_ENABLED` and `OVA_METRICS_PORT` with their values and defaults, the metrics with their labels, the pointer to the event catalogue, that `X-Request-Id` is forwarded only to the OFC, and the requirement that the combined deployment never routes the management port through the gateway.
 
 ## Edge Cases
@@ -118,7 +118,7 @@
 - **Request ids** (2026-12-10): taken over under the OFC's rule or generated, returned on every response and forwarded only to the OFC; the evaluation event logs the decision's `id`, so a kept decision leads to its log line. Mirrors, `id` locations and issuer JWKS URLs are third parties and get no request id.
 - **The full metric list** (2026-12-10), including policy, draft and database query metrics.
   - Rejected: a trimmed list without them, because policy changes and drafts would be visible only as HTTP routes and slow store queries not at all.
-- **The idle-memory budget becomes a tested limit** (2026-12-10): 256 MiB RSS 10 s after ready, read from the process metric this feature adds.
+- **The idle-memory budget becomes a tested limit** (2026-12-10): 256 MiB RSS 10 s after ready, read from the process metric this feature adds. Measured on an OVA that has received only probes since it started, because the health checks of the test environment keep polling and the JVM does not shrink back after the other E2E tests (pre-check of `/to-factory`, 2026-12-10).
   - Rejected: no limit test, because a drift above the PRD's budget would show only in the combined deployment.
 - **Redaction is checked through the catalogue and the encoder** (2026-12-10, cost-driver review): AC-14 lets the code log only the fields the catalogue names, AC-15 checks that the catalogue names no sensitive field and that the encoder drops exception messages and query strings.
   - Rejected: an end-to-end test that runs every flow with planted values (tokens, password, body, policy and report values, key material, `org`, an evaluating caller's `sub`, a URL with a query string) and searches every log line, because it is a large test for what the catalogue check and the encoder tests mostly cover; given up is the proof that no library line or exception path leaks a value in a real run.
