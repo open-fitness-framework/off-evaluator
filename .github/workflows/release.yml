@@ -1,0 +1,63 @@
+# .github/workflows/release.yml: factory-pipelines v0.4.2 templates/java-release.yml, comments in English.
+# Configuration: .factory/release.json. Docs: java-release/README.md in factory-pipelines; runbook:
+# docs/operations.md, section 10. The only addition to the template: the trigger path scripts/release/**.
+#
+# - Tag vX.Y.Z on the default branch: release (after approval on the environment "release").
+# - Tag vX.Y.Z-rc.N: rehearsal of the whole publishing path before the first real tag.
+# - Pull requests that touch the release, and "Run workflow": dry run, nothing is published.
+name: release
+
+on:
+  push:
+    # Every tag starts the run, so that a wrong tag form fails visibly in the first job
+    tags: ["**"]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Dry run (a release starts only with a tag vX.Y.Z)
+        type: boolean
+        default: true
+      version:
+        description: "Version of the dry run, e.g. 0.2.0 (default: POM version without -SNAPSHOT)"
+        type: string
+        required: false
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .factory/release.json
+      - "**/pom.xml"
+      - .mvn/**
+      - Dockerfile
+      - .dockerignore
+      - CHANGELOG.md
+      # Addition to the template: the image test (scripts/release/test-image) and prepare
+      - scripts/release/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A new push to a PR replaces its dry run; releases and manual runs always finish
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  release:
+    uses: thorsten-reitz/factory-pipelines/.github/workflows/java-release.yml@v0.4.2
+    permissions:
+      contents: write
+      packages: write
+      attestations: write
+      id-token: write
+      pull-requests: write
+      actions: read
+    with:
+      dry-run: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry-run) || '' }}
+      version: ${{ inputs.version }}
+    # Passed by name, not with `secrets: inherit`: inherit only reaches workflows of the same organisation
+    # or enterprise, and factory-pipelines lives under another account.
+    # RELEASE_APP_*: repository or organisation secrets of the GitHub App for the snapshot PR (empty if
+    # not set). There is no Maven Central here, so no GPG_* or MAVEN_CENTRAL_* secrets.
+    secrets:
+      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
