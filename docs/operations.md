@@ -137,7 +137,7 @@ The features that build them fix defaults, formats and limits, and update this l
 | Logs and personal data | no tokens, request bodies, report or policy content, key material, URL query strings or claim values other than `sub` in logs; no organisation or `sub` as a metric label (section 5) |
 | Route to the OFC | open in the PRD and decided with the combined deployment (directly inside the deployment or through the gateway). The OVA supports both: `OVA_OFC_BASE_URL`, `OVA_FETCH_CA_FILE` and `OVA_FETCH_ALLOWED_HOSTS` (section 6) |
 | Delivery | image `ghcr.io/open-fitness-framework/off-evaluator` for `linux/amd64` and `linux/arm64`, tagged `X.Y.Z` and `X.Y`, never `latest`; runnable JAR with `SHA256SUMS` on the GitHub Release; one approval on the GitHub environment `release`; fix forward, tags never moved (PROJ-10, section 10). Nothing on Maven Central |
-| CI | factory-pipelines v0.4.0 `delivery.yml`, Java 21 and 25; a docs-only pull request finishes within a minute and still satisfies the required checks (PROJ-2, section 11) |
+| CI | factory-pipelines v0.4.2 `delivery.yml`, Java 21 and 25; a docs-only pull request finishes within a minute and still satisfies the required checks (PROJ-2, section 11) |
 
 ## 9. Deviations from the convention
 
@@ -177,4 +177,4 @@ The features that build them fix defaults, formats and limits, and update this l
 - **Requirements:** every operational requirement of the briefing and the PRD (data location, availability, retention, erasure, isolation, customer requirements, untrusted input, resources, logs, route to the OFC, delivery, CI) has a decision in section 8.
 - **Operating mode and tier:** delivered, not deployed; only `test` under `environments`; `tier` `compose` only because the schema requires it; `backup`, `observability` and `watchdog` off, matching sections 3 and 5.
 - **Secrets:** only file-based secrets (`HEALTH_TOKEN_FILE`, `OVA_DATABASE_PASSWORD_FILE`), names only; no Infisical project here. No secret value found in the repository (`.env` files are ignored by `.gitignore`).
-- **Pipelines version:** caller workflow and the `delivery-config` schema in `.factory/setup.json` both on factory-pipelines v0.4.0; `.factory/delivery.json` is valid against that schema.
+- **Pipelines version:** caller workflow and the `delivery-config` schema in `.factory/setup.json` both on factory-pipelines v0.4.2; `.factory/delivery.json` is valid against that schema.
