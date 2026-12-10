@@ -86,7 +86,7 @@ public final class EvaluationService {
   private final SupportedSet definitions;
   private final org.openfitnessframework.off.core.model.Evaluator identity;
   private final Clock clock;
-  private final Supplier<UUID> uuids;
+  private final DecisionIds ids;
 
   /**
    * Creates the service.
@@ -105,6 +105,26 @@ public final class EvaluationService {
       org.openfitnessframework.off.core.model.Evaluator identity,
       Clock clock,
       Supplier<UUID> uuids) {
+    this(resolver, policies, definitions, identity, clock, DecisionIds.random(uuids));
+  }
+
+  /**
+   * Creates the service with the given source of decision ids.
+   *
+   * @param resolver PROJ-6's resolver
+   * @param policies the organisations' authorized policies
+   * @param definitions the supported definitions
+   * @param identity {@code evaluator} of every decision
+   * @param clock the clock for {@code decidedAt}
+   * @param ids the decision ids
+   */
+  public EvaluationService(
+      Resolver resolver,
+      PolicyAuthority policies,
+      SupportedSet definitions,
+      org.openfitnessframework.off.core.model.Evaluator identity,
+      Clock clock,
+      DecisionIds ids) {
     this.resolver = Objects.requireNonNull(resolver, "resolver");
     // the same total for off-core as for the resolution (AC-47)
     this.limits = LIMITS.withMaxTotalResolvedBytes(resolver.maxTotalBytes());
@@ -112,7 +132,7 @@ public final class EvaluationService {
     this.definitions = Objects.requireNonNull(definitions, "definitions");
     this.identity = Objects.requireNonNull(identity, "identity");
     this.clock = Objects.requireNonNull(clock, "clock");
-    this.uuids = Objects.requireNonNull(uuids, "uuids");
+    this.ids = Objects.requireNonNull(ids, "ids");
   }
 
   /**
@@ -122,6 +142,17 @@ public final class EvaluationService {
    */
   public SupportedSet definitions() {
     return definitions;
+  }
+
+  /**
+   * Evaluates one call without a byte budget: for a process that runs a single evaluation (the
+   * command line, the conformance adapter).
+   *
+   * @param input the request, files, organisation and {@code decidedAt}
+   * @return the decision with request and record, or why there is none
+   */
+  public EvaluationResult evaluate(EvaluationInput input) {
+    return evaluate(input, Allowance.NONE);
   }
 
   /**
@@ -157,8 +188,10 @@ public final class EvaluationService {
       }
     }
 
-    ArtifactRef requestRef = new ArtifactRef(lenient.id(), Digests.sha256(bytes));
-    String decisionId = "urn:uuid:" + uuids.get().toString().toLowerCase(java.util.Locale.ROOT);
+    String requestId = input.requestId();
+    ArtifactRef requestRef =
+        new ArtifactRef(requestId == null ? lenient.id() : requestId, Digests.sha256(bytes));
+    String decisionId = ids.next(requestRef.digest());
     byte[] requestJson = lenient.json() ? bytes : null;
 
     EvaluationRequest request = lenient.request();

@@ -18,7 +18,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
@@ -44,11 +46,13 @@ import org.openfitnessframework.off.evaluator.server.Appendix;
 import org.openfitnessframework.off.evaluator.server.MutableClock;
 import org.openfitnessframework.off.evaluator.server.TestDatabase;
 import org.openfitnessframework.off.evaluator.server.TestGateway;
+import org.openfitnessframework.off.evaluator.server.cli.Ova;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewayKeys;
 import org.openfitnessframework.off.evaluator.server.gateway.GatewaySettings;
 import org.openfitnessframework.off.evaluator.server.gateway.TokenVerifier;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** PROJ-7 over HTTP, every answer validated against {@code openapi.yaml}. */
 class EvaluationApiTest {
@@ -273,6 +277,93 @@ class EvaluationApiTest {
     assertThat(artifacts.get(1).path("source").asString()).isEqualTo("policy-store");
     assertThat(new String(answer.bytes(), StandardCharsets.UTF_8)).doesNotContain("f0.json");
     assertThat(budget.used()).isZero();
+  }
+
+  @Test
+  void ac7TheCliGivesTheSameDecisionRequestAndRecordAsTheApi() throws IOException {
+    String org = org();
+    publish(org, appendix.policy);
+    byte[] good = appendix.report("https://validator.example/reports/p1");
+    byte[] stranger =
+        appendix.report(
+            "https://validator.example/reports/p2", "987", "1000", "0.987", appendix.stranger);
+    byte[] unused = "unused".getBytes(StandardCharsets.UTF_8);
+    List<ArtifactRef> reports =
+        List.of(
+            Appendix.ref("https://validator.example/reports/p1.jwt", good),
+            Appendix.ref("https://validator.example/reports/p2.jwt", stranger),
+            Appendix.ref("https://validator.example/reports/p3.jwt", new byte[] {3}));
+    byte[] request = appendix.request(appendix.policyRef(), reports);
+
+    ApiHarness.Answer answer =
+        postMultipart(
+            evaluator(org),
+            "",
+            multipart(
+                "request",
+                request,
+                "file",
+                appendix.profile,
+                "file",
+                good,
+                "file",
+                stranger,
+                "file",
+                unused));
+    assertThat(answer.status()).isEqualTo(200);
+
+    Path cli = Files.createDirectories(folder.resolve("cli-" + UUID.randomUUID()));
+    Path requestFile = Files.write(cli.resolve("request.json"), request);
+    Path policyFile = Files.write(cli.resolve("policy.json"), appendix.policy);
+    List<String> args = new ArrayList<>();
+    args.addAll(
+        List.of(
+            "evaluate",
+            "--json",
+            "--request",
+            requestFile.toString(),
+            "--policy",
+            policyFile.toString(),
+            "--decided-at",
+            "2026-11-28T12:00:05Z"));
+    int i = 0;
+    for (byte[] file : List.of(appendix.profile, good, stranger, unused)) {
+      args.add("--file");
+      args.add(Files.write(cli.resolve("f" + i++), file).toString());
+    }
+    ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+    int code =
+        Ova.commandLine(
+                Map.of(
+                    "OVA_DEFINITIONS_DIR",
+                    folder.toString(),
+                    "OVA_EVALUATOR_ID",
+                    "https://ova.test/ova",
+                    "OVA_VERSION",
+                    "9.9.9",
+                    "OVA_EVALUATION_MAX_TOTAL_BYTES",
+                    Long.toString(Resolver.MAX_TOTAL_BYTES)),
+                stdout)
+            .execute(args.toArray(String[]::new));
+    assertThat(code).isZero();
+
+    JsonNode fromApi = answer.json();
+    JsonNode fromCli = ApiHarness.JSON.readTree(stdout.toByteArray());
+    ObjectNode apiDecision = (ObjectNode) fromApi.path("decision");
+    ObjectNode cliDecision = (ObjectNode) fromCli.path("decision");
+    assertThat(cliDecision.path("id").asString()).startsWith("urn:uuid:");
+    apiDecision.remove(List.of("id", "decidedAt"));
+    cliDecision.remove(List.of("id", "decidedAt"));
+    assertThat(cliDecision).isEqualTo(apiDecision);
+    assertThat(fromApi.path("decision").path("result").asString()).isEqualTo("FIT");
+    assertThat(fromCli.path("request")).isEqualTo(fromApi.path("request"));
+    ObjectNode apiRecord = (ObjectNode) fromApi.path("record");
+    ObjectNode cliRecord = (ObjectNode) fromCli.path("record");
+    assertThat(cliRecord.path("resolution").path("unusedFiles"))
+        .isEqualTo(apiRecord.path("resolution").path("unusedFiles"));
+    apiRecord.remove("resolution");
+    cliRecord.remove("resolution");
+    assertThat(cliRecord).isEqualTo(apiRecord);
   }
 
   @Test
