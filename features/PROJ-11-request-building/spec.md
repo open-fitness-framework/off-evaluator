@@ -5,7 +5,7 @@
 **Created:** 2026-12-10
 
 ## Dependencies
-- open-fitness-framework/off-core: caller-stated evidence set: off-core's evaluation takes an optional evidence-set statement from the caller, which replaces "Submitted-only evidence set; no discovery was performed." as the first line of `limitations` (own spec in that repo, not yet written; needs a released version that the OVA then uses)
+- open-fitness-framework/off-core: PROJ-19 "Caller-stated evidence set": `Evaluator.evaluate` and PROJ-18's combined call take an optional evidence-set statement from the caller, which replaces "Submitted-only evidence set; no discovery was performed." as the first line of `limitations`, in completed and error decisions (own spec in that repo, merged in off-core#93; needs a released version that the OVA then uses)
 - PROJ-2 (CI and test environment): the E2E run and its stub OFC at `e2e-ofc.test`
 - PROJ-4 (trust policy store): the newest version of a policy (PROJ-4 AC-14), retired versions
 - PROJ-5 (gateway authentication and policy API): sign-in, the role `ova:evaluate`, problem details
@@ -23,7 +23,7 @@
 - As a policy owner I want the newest version of our policy used when a caller names only its id, so that callers need no change when we publish or retire a version.
 
 ## Out of Scope
-- The off-core change itself (the caller-stated evidence set, built and released there).
+- The off-core change itself (off-core PROJ-19, built and released there).
 - Open trust (`trust: "open"`): PROJ-12.
 - The OFC example environment and the specification's examples: PROJ-14.
 - Discovery in any source but the OFC (mirrors and `id` locations have no search; they still serve bytes during resolution), and searches by snapshot, profile, issuer or definition.
@@ -62,7 +62,7 @@
 - [ ] AC-16: Given the builder, then it does not fetch report bytes; the evaluation resolves every pinned report as for a supplied request (PROJ-6), so a listed digest the bytes do not match ends as PROJ-6 and off-core decide (e.g. `REPORT_UNAVAILABLE`).
 - [ ] AC-17: Given more than 10,000 reports to pin, then the OVA stops reading pages, and the answer is `200` with a decision that is an evaluation error with `RESOURCE_LIMIT` as off-core gives it for more than 10,000 `reportResources`; the request pins the reports read so far, and the discovery line says that the search stopped (AC-21).
 - [ ] AC-18: Given the OFC fails on any page of AC-11 or AC-13 (no connection, timeout, a status other than `200`, a redirect, a body that is not a valid page, a page larger than 16 MiB), then the answer is `503 OFC_UNAVAILABLE` with `Retry-After`, and there is no decision; a build never evaluates a partial set.
-- [ ] AC-19: Given `OVA_RESOLVE_DEADLINE`, then discovery and resolution share it: when it passes during discovery, the answer is `503 OFC_UNAVAILABLE`; when it passes during resolution, the decision is `RESOURCE_LIMIT` as in PROJ-7. The bytes of listing pages count toward `OVA_EVALUATION_MEMORY_BYTES` while they are read, as fetches do (PROJ-7 AC-39).
+- [ ] AC-19: Given `OVA_RESOLVE_DEADLINE`, then discovery and resolution share it: when it passes during discovery, the answer is `503 OFC_UNAVAILABLE`; when it passes during resolution, the decision is `RESOURCE_LIMIT` as in PROJ-7. The `RESOURCE_LIMIT` decision the OVA writes itself (PROJ-7 AC-30: too many bytes in all, or the deadline) has as `limitations` the discovery line of AC-21 followed by "No revocation channel was checked.", never the submitted-only line. The bytes of listing pages count toward `OVA_EVALUATION_MEMORY_BYTES` while they are read, as fetches do (PROJ-7 AC-39).
 
 ### Request, evaluation and answer
 - [ ] AC-20: Given a build that reaches evaluation, then the request has `specVersion`, `type`, `id`, `subject`, `scope`, `purpose` (the profile's `purpose.id`), `profile`, `trustPolicy`, `evaluatedAt`, `reportResources` and `requiredExtensions` as off-core's request assembly sets them; its bytes are its JCS form (RFC 8785), and `decision.request` has the request's `id` and the SHA-256 of these bytes.
@@ -114,7 +114,7 @@
 - [ ] _none_
 
 ## Product Decisions
-- **The discovery line comes from off-core's caller-stated evidence set** (2026-12-10): off-core's evaluation takes the caller's evidence-set statement, so the decision comes whole from off-core and any OFF tool that discovers evidence states it the same way; PROJ-11 is built once a released off-core contains it.
+- **The discovery line comes from off-core PROJ-19, the caller-stated evidence set** (2026-12-10): off-core's evaluation takes the caller's evidence-set statement, so the decision comes whole from off-core and any OFF tool that discovers evidence states it the same way; PROJ-11 is built once a released off-core contains it.
   - Rejected: the OVA replacing off-core's first line itself, because the OVA would depend on the wording and position of off-core's fixed lines and the PRD constraint would have to change, although it would have unblocked PROJ-11, PROJ-12 and PROJ-14 at once.
 - **A policy by `id` alone means its newest version that is not retired; `id` and `digest` pin an exact one** (2026-12-10): callers need no change when a version is published or retired, and the returned request pins the digest, so the decision stays reproducible.
   - Rejected: `id` and `digest` only, because callers would look up the current digest before every build.
@@ -126,6 +126,7 @@
 - **Discovery pins everything the OFC lists for the asset up to `evaluatedAt`** (2026-12-10): the search is by asset, not snapshot (the INSPIRE example pins reports on an earlier snapshot); only the `validFrom` cut applies, because a report not yet valid at `evaluatedAt` did not exist for that evaluation; off-core decides everything else. The builder pins listed digests and lets the evaluation fetch and verify the bytes.
 - **The built request is sorted by digest and pinned as JCS bytes; the record gets `discovery`** (2026-12-10): the request does not depend on the OFC's listing order, a caller can reproduce its digest, and the counts show what the search found and left out.
 - **The discovery line names no catalogue URL** (2026-12-10): the OVA may reach the OFC at an internal address; the report ids name the public OFC.
+- **The OVA's own `RESOURCE_LIMIT` decision of a built request starts with the discovery line** (2026-12-10, after off-core PROJ-19 was specified): that decision is written by the OVA without off-core (PROJ-7 AC-30), and its first line must not claim a submitted-only set for a request the OVA discovered.
 - **More than 10,000 reports is a `RESOURCE_LIMIT` decision, and the search stops there** (2026-12-10): off-core cannot evaluate more, the caller gets a decision as for a supplied request, and reading every page of a very large asset would cost time and memory for nothing.
 - **`ova build-and-evaluate` runs locally, like `ova evaluate`** (2026-12-10): CI pipelines and agents get a built decision without a running OVA or a gateway token; the policy is the user's own file, which PROJ-9 already accepts.
   - Rejected: a client of a running OVA's API, because it needs a reachable OVA and a token; it can be added later as an option.

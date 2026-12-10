@@ -46,7 +46,7 @@ Each call returns the decision, the pinned request and an evaluation record. The
 ## Constraints
 
 - **Language and build:** Java 21 minimum (tested on 21 and 25), Maven Wrapper, multi-module; quality gates as in off-core and the OFC. Details in [`docs/stack.md`](stack.md).
-- **Dependencies:** `org.open-fitness-framework:off-core` as a released version from Maven Central only, never a snapshot or a source build. 0.1.0 is the latest release at `/init`; the OVA needs the next release (planned as 0.2.0), which contains the fixes since 0.1.0 (the closed reason-code list of Section 11, one digest per `reportResources` id). Request building (and everything after it) needs a further release with off-core's caller-stated evidence set (to be specified there; off-core's PROJ-18 is the memory change of off-core#89).
+- **Dependencies:** `org.open-fitness-framework:off-core` as a released version from Maven Central only, never a snapshot or a source build. 0.1.0 is the latest release at `/init`; the OVA needs the next release (planned as 0.2.0), which contains the fixes since 0.1.0 (the closed reason-code list of Section 11, one digest per `reportResources` id). Request building (and everything after it) needs a further release with off-core's caller-stated evidence set (off-core PROJ-19; off-core's PROJ-18 is the memory change of off-core#89).
 - **License:** Apache License 2.0.
 - **Architecture:**
   - `off-evaluator-core` holds the domain and knows no HTTP or picocli; `off-evaluator-server` is the HTTP adapter and the `ova` command line; the conformance adapter is a module of its own;
@@ -76,7 +76,7 @@ Each call returns the decision, the pinned request and an evaluation record. The
 - **Follow-ups in other repositories** (not built here):
   - `off-gateway` briefing: OVA paths under `/v1/`, `GET /v1/definitions/supported` public (anonymous, rate-limited), two OVA roles and the `org` claim;
   - `off-design`: align `system/8-trust.md` with per-organisation policies changed by administrators, plus open trust as the opt-out;
-  - `off-core`: a spec for the "caller-stated evidence set" and its release.
+  - `off-core`: PROJ-19 "Caller-stated evidence set" (specified) and its release.
 - **Schedule:** no fixed date. Product features start when PROJ-2 is done and off-core 0.2.0 is on Maven Central. v1 is done when the success criteria above pass.
 
 ## Non-goals
