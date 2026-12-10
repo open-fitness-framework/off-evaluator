@@ -82,7 +82,7 @@ public final class Ova implements Runnable {
    * @param stdout where {@code ova evaluate} writes its result bytes
    * @return the command line
    */
-  static CommandLine commandLine(Map<String, String> environment, OutputStream stdout) {
+  public static CommandLine commandLine(Map<String, String> environment, OutputStream stdout) {
     CommandLine.IFactory defaults = CommandLine.defaultFactory();
     CommandLine.IFactory factory =
         new CommandLine.IFactory() {
