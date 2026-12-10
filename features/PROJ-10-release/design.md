@@ -29,7 +29,7 @@ tag vX.Y.Z / vX.Y.Z-rc.N / pull request / "Run workflow"
 No data. The release configuration is one JSON file:
 - product name `off-evaluator`, Java versions 21 and 25
 - module JARs whose `Implementation-Version` must equal the release version (core, server, adapter, e2e, and the adapter's runnable JAR)
-- runnable JAR: the server's shaded JAR, published as `ova-{version}.jar`, probe `--version` → `ova {version}`, SBOM from the CycloneDX plugin, published as `ova-{version}.jar.cdx.json`
+- runnable JAR: the server's shaded JAR, published as `ova-{version}.jar`, probe `--version` → `ova {version}`, SBOM from the CycloneDX plugin, published and attested under the component's name `ova-{version}.cdx.json` (the asset name without `.jar`)
 - image `ghcr.io/open-fitness-framework/off-evaluator`, `linux/amd64` + `linux/arm64`, test = `scripts/release/test-image`; rehearsal target left at the default (`…/off-evaluator-rehearsal`)
 - one check: the adapter's `info --out <file>` reports the release version and `protocolVersion` 1
 - one asset: the adapter's shaded JAR copied as `ova-conformance-adapter-{version}.jar`
