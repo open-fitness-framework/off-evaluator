@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Runs the pinned off-conformance release against the OVA's conformance adapter, class
+# core-evaluator (PROJ-9), as off-core does for itself.
+#
+# Downloads off-conformance-<version>.tar.gz and SHA256SUMS from the suite's GitHub Release,
+# checks the archive against SHA256SUMS and its build provenance attestation (signed by the
+# suite's release workflow for exactly that tag, on a GitHub-hosted runner), unpacks it into a
+# temporary directory and runs it against the runnable adapter JAR. Build the JAR first
+# (./mvnw -B -DskipTests -pl off-evaluator-conformance-adapter -am package). Needs gh (signed in,
+# or GH_TOKEN), uv, java, sha256sum and tar.
+#
+#   .github/scripts/run-conformance [--report-dir <dir>]
+#
+# stdout carries only the runner's per-class and total lines; everything else goes to stderr.
+# The exit code is the runner's: 0 every active case passed, 1 a case failed, 2 usage error or
+# nothing to run, 3 internal error. Disputed cases run, are reported apart and never change it.
+set -euo pipefail
+
+# The off-conformance release the OVA must pass; bump it in a pull request.
+VERSION="${OFF_CONFORMANCE_VERSION:-0.3.0.dev1}"
+REPO=open-fitness-framework/off-conformance
+
+usage() {
+  echo "usage: .github/scripts/run-conformance [--report-dir <dir>]" >&2
+}
+
+report_dir=""
+case $# in
+  0) ;;
+  2)
+    if [ "$1" != --report-dir ] || [ -z "$2" ]; then
+      usage
+      exit 2
+    fi
+    mkdir -p "$2"
+    report_dir=$(cd "$2" && pwd)
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+shopt -s nullglob
+jars=("$root"/off-evaluator-conformance-adapter/target/off-evaluator-conformance-adapter-*-all.jar)
+shopt -u nullglob
+if [ "${#jars[@]}" -ne 1 ]; then
+  echo "run-conformance: expected one runnable adapter JAR in off-evaluator-conformance-adapter/target, found ${#jars[@]}" >&2
+  exit 2
+fi
+jar=${jars[0]}
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+archive="off-conformance-$VERSION.tar.gz"
+
+{
+  echo "run-conformance: off-conformance $VERSION ($REPO) against $(basename "$jar")"
+  gh release download "$VERSION" --repo "$REPO" --pattern "$archive" --pattern SHA256SUMS --dir "$work"
+  cd "$work"
+  awk -v f="$archive" '$2 == f' SHA256SUMS >archive.sha256
+  if [ ! -s archive.sha256 ]; then
+    echo "run-conformance: SHA256SUMS of $VERSION has no line for $archive" >&2
+    exit 1
+  fi
+  sha256sum --check --strict archive.sha256
+  gh attestation verify "$archive" --repo "$REPO" \
+    --signer-workflow "$REPO/.github/workflows/release.yml" \
+    --source-ref "refs/tags/$VERSION" \
+    --deny-self-hosted-runners
+  tar -xzf "$archive"
+  cd "off-conformance-$VERSION"
+  uv sync --locked --quiet
+} >&2
+
+args=(--adapter "java -jar '$jar'" --class core-evaluator --jobs 4)
+if [ -n "$report_dir" ]; then
+  args+=(--report-dir "$report_dir")
+fi
+uv run --locked off-conformance run "${args[@]}"
