@@ -20,17 +20,17 @@ Next free ID: PROJ-16
 | PROJ-12 | Open trust: `trust: "open"` in request building, a policy generated from the OFC issuer directory, stored as generated and pinned, stated in `limitations` | Product | Roadmap | |
 | PROJ-13 | Application observability: JSON logs with request ids and an event catalogue in resources, Prometheus metrics on a management port | Product | Roadmap | |
 | PROJ-14 | Specification examples end to end against the OFC example environment: the six documented requests from supplied and built requests, with the examples' definitions in `OVA_DEFINITIONS_DIR`, the clinical-trial guide as UNSUPPORTED_EXTENSION | Product | Roadmap | |
-| PROJ-15 | Policy CLI: `ova policy` (import, validate, diff, publish) for policy administrators, split off from PROJ-9 | Product | Roadmap | |
+| PROJ-15 | Policy CLI: `ova policy validate` and `diff` offline, `draft` and `publish` through a running OVA's API (`--api`, `--token-file`), split off from PROJ-9 | Product | Planned | [PROJ-15-policy-cli](PROJ-15-policy-cli/) |
 
 **Build order:**
 ```
 P0: PROJ-1 → PROJ-2 → PROJ-4 → PROJ-5 → PROJ-6 → PROJ-7
 P1: PROJ-3 (after PROJ-6) ∥ PROJ-8 (after PROJ-5 to PROJ-7) → PROJ-9 (after PROJ-7) → PROJ-10 (after PROJ-3, PROJ-9)
-P2: PROJ-15 (after PROJ-8) ∥ PROJ-11 (after PROJ-7, PROJ-9 and the off-core release with off-core PROJ-18) → PROJ-12 (after PROJ-8, PROJ-11) ∥ PROJ-13 (after PROJ-7) → PROJ-14 (after PROJ-11)
+P2: PROJ-15 (after PROJ-8, PROJ-9) ∥ PROJ-11 (after PROJ-7, PROJ-9 and the off-core release with off-core PROJ-18) → PROJ-12 (after PROJ-8, PROJ-11) ∥ PROJ-13 (after PROJ-7) → PROJ-14 (after PROJ-11)
 Product features start as soon as PROJ-2 is done and off-core 0.2.0 is on Maven Central.
 ```
 
-Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4, 5 · PROJ-7 ← 2, 4, 5, 6 · PROJ-8 ← 2, 4, 5, 6, 7 · PROJ-9 ← 2, 6, 7 · PROJ-10 ← 3, 9 · PROJ-11 ← 6, 7, 9, off-core PROJ-18 released · PROJ-12 ← 8, 11 · PROJ-13 ← 5, 7 · PROJ-14 ← 7, 11 · PROJ-15 ← 4, 5, 8
+Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4, 5 · PROJ-7 ← 2, 4, 5, 6 · PROJ-8 ← 2, 4, 5, 6, 7 · PROJ-9 ← 2, 6, 7 · PROJ-10 ← 3, 9 · PROJ-11 ← 6, 7, 9, off-core PROJ-18 released · PROJ-12 ← 8, 11 · PROJ-13 ← 5, 7 · PROJ-14 ← 7, 11 · PROJ-15 ← 2, 4, 5, 7, 8, 9
 
 PROJ-10 (release) is specified as soon as PROJ-9 is, so that the release path is tested long before the first real tag.
 
