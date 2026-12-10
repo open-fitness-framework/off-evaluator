@@ -29,7 +29,7 @@ Server provisioning: none in this project (no hosts of its own; `provisioning` i
   - **CPU:** 1 vCPU;
   - **volumes:** no writable volume. One read-only mount: the folder of supported definition documents (`OVA_DEFINITIONS_DIR`, section 6), the same on every instance; the image ships no definitions. Caches (gateway JWKS, OFC bytes by digest) are bounded and in memory;
   - **several instances side by side:** yes. Instances share nothing but the database; policy versions are write-once with a unique constraint.
-- **Commands:** `ova migrate` (Flyway migrations, run before a new version serves; never at `serve` start), `ova serve` (default command) and the operator command `ova pseudonymise` (section 10), all from the same image.
+- **Commands:** `ova migrate` (Flyway migrations, run before a new version serves; never at `serve` start), `ova serve` (default command), the operator command `ova pseudonymise` (section 10) and `ova evaluate` (PROJ-9: a request evaluated from files with trust policies given as files, no database, no network; e.g. `docker run --rm -v "$PWD":/work:ro ghcr.io/open-fitness-framework/off-evaluator:X.Y.Z evaluate --request /work/request.json --policy /work/policy.json --file /work/profile.json --json`), all from the same image. The conformance adapter (`off-evaluator-conformance-adapter-<version>-all.jar`, PROJ-9) is a runnable JAR of its own for off-conformance; it is built and run in CI (`.github/workflows/conformance.yml`) and not part of the image.
 
 ## 3. State, backup and restore
 
