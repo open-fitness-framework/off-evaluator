@@ -1,0 +1,103 @@
+# Runs the pinned off-conformance release, class core-evaluator, against the OVA's conformance
+# adapter (PROJ-9). The version is set in .github/scripts/run-conformance; the suite is checked
+# (SHA256SUMS, build provenance attestation) before it runs. Builds and tests only: nothing is
+# published or deployed. Not a required check (the maintainers decide after the first runs).
+name: conformance
+
+on:
+  pull_request:
+    # Skipped when a change touches only documentation (every changed file matches). This
+    # workflow is not a required check, so a workflow-level filter is safe here.
+    paths-ignore:
+      - "docs/**"
+      - "features/**"
+      - "**/*.md"
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "features/**"
+      - "**/*.md"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A newer push to a PR replaces the running check; runs on main always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  conformance:
+    name: off-conformance core-evaluator
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Maven repository and wrapper cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: |
+            maven-${{ runner.os }}-
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.11"
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Build the runnable adapter JAR
+        run: ./mvnw -B -q -DskipTests -pl off-evaluator-conformance-adapter -am package
+
+      - name: Run the pinned off-conformance release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          .github/scripts/run-conformance --report-dir "$RUNNER_TEMP/conformance-report" \
+            | tee "$RUNNER_TEMP/conformance-totals.txt"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          report="$RUNNER_TEMP/conformance-report"
+          if [ ! -f "$report/summary.json" ]; then
+            echo "No conformance report (the suite did not run)" >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "## off-conformance $(jq -r .suite.version "$report/summary.json") (OFF $(jq -r .suite.specVersion "$report/summary.json")), core-evaluator"
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/conformance-totals.txt"
+            grep -h '^FAIL ' "$report"/report-*.txt || true
+            echo '```'
+            echo
+            echo "Disputed, skipped and withdrawn cases: see report-core-evaluator.txt in the artifact conformance-report."
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the conformance report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-report
+          path: ${{ runner.temp }}/conformance-report/
+          if-no-files-found: ignore
+          retention-days: 14
