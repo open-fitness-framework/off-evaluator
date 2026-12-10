@@ -10,7 +10,7 @@
 
 ## Acceptance Criteria
 - ✅ AC-1: `ova serve` writes only JSON lines on stdout (`ts` with milliseconds in UTC, `level`, `event`, typed fields), including `serve.warning` for a missing `HEALTH_TOKEN_FILE` and `config.invalid` / `serve.start-failed` with their exit codes; checked by `OvaCommandTest`, `ServeObservabilityTest` and by hand with the built JAR.
-- ✅ AC-2: `ova migrate` and `ova pseudonymise` log JSON lines on stderr (`migrate.completed`, `migrate.failed`, `pseudonymise.*`), stdout keeps the result; PROJ-4 AC-27 tests still green (`PseudonymiseCommandTest`).
+- ✅ AC-2: `ova migrate` and `ova pseudonymise` log JSON lines on stderr (`migrate.completed`, `migrate.failed`, `pseudonymise.*`), stdout keeps the result; PROJ-4 AC-27 tests still green (`PseudonymiseCommandTest`). After the acceptance (round 1): the stream is now chosen at every write (`CommandConsoleAppender`), because Logback can start before `Ova.main` sets the target; `EntryPointStreamsTest` runs `Ova.main` in a child JVM with the production `logback.xml` and checks stdout and stderr for `migrate` (success and failure), `pseudonymise` and an invalid `OVA_LOG_LEVEL`. Checked by hand with the built JAR as well.
 - ✅ AC-3: `ova evaluate` and `ova policy` keep their text on stderr; they do not log at `INFO` (their code paths log only `DEBUG` artifact events) and any line goes to stderr; existing PROJ-9 and PROJ-15 tests unchanged and green.
 - ✅ AC-4: `OVA_LOG_LEVEL` hides lower levels (`theLogLevelHidesLowerLevels`); an invalid value exits with `2` and names the setting for every command (`anInvalidLogLevelStopsEveryCommandWithExitCode2`).
 - ✅ AC-5: library loggers below `WARN` are dropped; at `WARN` and above they become `library.log` with `logger` and `message` (`writesALibraryLineAsLibraryLog`; Flyway's version warning seen as such in a real `ova migrate`).
@@ -47,13 +47,13 @@
 - ✅ AC-22: idle RSS **198.1 MB, 161.3 MB and 169.5 MB** (3 fresh starts; highest 189 MiB) against the limit of 268,435,456 bytes (256 MiB). Method: the built JAR `ova serve` with metrics on, `-XX:MaxRAM=1g -XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError` (the image's JVM settings with the container's 1 GB as `MaxRAM`, since this container has no Docker), a migrated PostgreSQL 19, the test definitions; `/readyz` polled until `200`, then 5 `/livez` probes over 10 s, then `process_resident_memory_bytes` read from `/metrics` (cross-checked with `VmRSS` in `/proc`: 193,856 kB in run 1). The same measurement runs in CI on the separate `ova-idle` container (`ac22IdleMemoryWithMetricsOnStaysWithin256MiB`).
 
 ## Bugs
-- none
+- Fixed (acceptance round 1): `ova migrate` and `ova pseudonymise` from the JAR logged on stdout, because Logback was configured before the entry point set the stderr target.
 
 ## Security
 - No findings. The catalogue check makes every logged field explicit; exception messages, query strings, tokens and bodies cannot reach a line through the encoder. Metric labels come from fixed sets. The management port has no sign-in by design (spec, out of scope); `docs/operations.md` requires the deployment to keep it internal. `X-Request-Id` is validated before it is logged, returned or forwarded, so it cannot inject headers or log lines.
 
 ## Automated Tests
-- Unit and integration: core 247, server 253, conformance adapter 32 tests green (`./mvnw -B verify`, coverage gates passed). New: `JsonLineEncoderTest`, `EventCatalogueTest`, `NonBlockingLogTest`, `ServeObservabilityTest`, the catalogue extension over every server test, and extended `ResolverLogTest`, `OvaCommandTest`, `EvaluationApiTest`, `EvaluationDisconnectTest`.
+- Unit and integration: core 247, server 253, conformance adapter 32 tests green (`./mvnw -B verify`, coverage gates passed). New: `EntryPointStreamsTest`, `JsonLineEncoderTest`, `EventCatalogueTest`, `NonBlockingLogTest`, `ServeObservabilityTest`, the catalogue extension over every server test, and extended `ResolverLogTest`, `OvaCommandTest`, `EvaluationApiTest`, `EvaluationDisconnectTest`.
 - E2E: `ObservabilityE2eTest` (AC-21, AC-22) for the CI test environment; compiled here, not run (no Docker daemon in the job container).
 
 ## Screenshots

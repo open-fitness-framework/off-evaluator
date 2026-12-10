@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   One JSON object per line (PROJ-13): ova serve on stdout, every other command on stderr (ova.log.target,
-  set by Ova.main). The events and their fields are listed in logging/events.json. The level comes from
+  set by Ova.main and read at every write, so it holds even if Logback starts first). The events and their fields are listed in logging/events.json. The level comes from
   OVA_LOG_LEVEL (applied by the command line); libraries log at WARN and above only (LibraryFilter).
   Logging never holds a request: the asynchronous appender drops lines when its queue is full (EC-2).
   Never logged: tokens, request bodies, policy or report content, key material, URL query strings,
@@ -10,8 +10,7 @@
 <configuration>
   <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
   <turboFilter class="org.openfitnessframework.off.evaluator.server.logging.LibraryFilter"/>
-  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-    <target>${ova.log.target:-System.out}</target>
+  <appender name="CONSOLE" class="org.openfitnessframework.off.evaluator.server.logging.CommandConsoleAppender">
     <encoder class="org.openfitnessframework.off.evaluator.server.logging.JsonLineEncoder"/>
   </appender>
   <appender name="ASYNC" class="ch.qos.logback.classic.AsyncAppender">

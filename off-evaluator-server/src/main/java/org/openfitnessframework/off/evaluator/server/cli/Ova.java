@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.openfitnessframework.off.evaluator.server.logging.CommandConsoleAppender;
 import org.openfitnessframework.off.evaluator.server.logging.LogSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,7 +39,7 @@ public final class Ova implements Runnable {
   /**
    * System property naming the console of the log lines: {@code System.out} or {@code System.err}.
    */
-  static final String LOG_TARGET = "ova.log.target";
+  static final String LOG_TARGET = CommandConsoleAppender.TARGET;
 
   /** Exit code: the command failed. */
   static final int FAILED = 1;
