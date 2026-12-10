@@ -29,6 +29,7 @@ import org.openfitnessframework.off.evaluator.fetch.FetchResult;
 import org.openfitnessframework.off.evaluator.fetch.FetchRules;
 import org.openfitnessframework.off.evaluator.fetch.Fetcher;
 import org.openfitnessframework.off.evaluator.fetch.HostResolver;
+import org.openfitnessframework.off.evaluator.observe.CoreMetrics;
 
 /**
  * Builds the next version of an organisation's trust policy from the issuers an administrator picks
@@ -94,6 +95,7 @@ public final class PolicyDrafts {
   private final @Nullable FetchLocation ofc;
   private final SupportedSet definitions;
   private final Duration callTimeout;
+  private final CoreMetrics metrics;
 
   /**
    * Creates the drafts with the standard limits: 256 KiB and 5 s per fetch, 30 s per call.
@@ -110,13 +112,34 @@ public final class PolicyDrafts {
       HostResolver resolver,
       @Nullable FetchLocation ofc,
       SupportedSet definitions) {
+    this(store, rules, resolver, ofc, definitions, CoreMetrics.NONE);
+  }
+
+  /**
+   * Creates the drafts with the standard limits and the metrics they report to (PROJ-13).
+   *
+   * @param store the policy store
+   * @param rules the fetch rules ({@code OVA_FETCH_ALLOWED_HOSTS}, {@code OVA_FETCH_CA_FILE})
+   * @param resolver resolves host names
+   * @param ofc the OFC base ({@code OVA_OFC_BASE_URL}); {@code null} for none
+   * @param definitions this OVA's supported definitions (PROJ-7)
+   * @param metrics receives each draft fetch's source and result
+   */
+  public PolicyDrafts(
+      Store store,
+      FetchRules rules,
+      HostResolver resolver,
+      @Nullable FetchLocation ofc,
+      SupportedSet definitions,
+      CoreMetrics metrics) {
     this(
         store,
         rules,
         new Fetcher(rules, resolver, Fetcher.MAX_BYTES, Fetcher.TIMEOUT),
         ofc,
         definitions,
-        CALL_TIMEOUT);
+        CALL_TIMEOUT,
+        metrics);
   }
 
   PolicyDrafts(
@@ -126,6 +149,18 @@ public final class PolicyDrafts {
       @Nullable FetchLocation ofc,
       SupportedSet definitions,
       Duration callTimeout) {
+    this(store, rules, fetcher, ofc, definitions, callTimeout, CoreMetrics.NONE);
+  }
+
+  PolicyDrafts(
+      Store store,
+      FetchRules rules,
+      Fetcher fetcher,
+      @Nullable FetchLocation ofc,
+      SupportedSet definitions,
+      Duration callTimeout,
+      CoreMetrics metrics) {
+    this.metrics = Objects.requireNonNull(metrics, "metrics");
     this.store = Objects.requireNonNull(store, "store");
     this.rules = Objects.requireNonNull(rules, "rules");
     this.fetcher = Objects.requireNonNull(fetcher, "fetcher");
@@ -144,6 +179,22 @@ public final class PolicyDrafts {
    * @throws InterruptedException if the calling thread is interrupted
    */
   public DraftOutcome draft(String organisation, byte[] body) throws InterruptedException {
+    return draft(organisation, body, null);
+  }
+
+  /**
+   * Builds a draft and sends the request id with each lookup in the OFC's issuer directory, and
+   * only there (PROJ-13, AC-9).
+   *
+   * @param organisation the caller's organisation
+   * @param body the request body (JSON)
+   * @param callId the request id of the call, {@code null} for none
+   * @return the outcome; nothing is stored in any case
+   * @throws StoreUnavailableException if the policy store cannot be reached
+   * @throws InterruptedException if the calling thread is interrupted
+   */
+  public DraftOutcome draft(String organisation, byte[] body, @Nullable String callId)
+      throws InterruptedException {
     DraftRequestReader.Reading reading = DraftRequestReader.read(body, rules);
     if (reading instanceof DraftRequestReader.Invalid invalid) {
       return new DraftOutcome.InvalidRequest(invalid.issuers(), invalid.violations());
@@ -168,7 +219,7 @@ public final class PolicyDrafts {
       work.add(new Work(issuer));
     }
     try (DraftFetches fetches =
-        new DraftFetches(fetcher, System.nanoTime() + callTimeout.toNanos())) {
+        new DraftFetches(fetcher, System.nanoTime() + callTimeout.toNanos(), callId, metrics)) {
       FetchLocation directory = ofc;
       for (Work w : work) {
         switch (w.issuer.source()) {

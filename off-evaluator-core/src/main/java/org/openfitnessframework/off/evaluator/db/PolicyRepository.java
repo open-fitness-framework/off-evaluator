@@ -15,6 +15,7 @@ import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.JdbiException;
 import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.evaluator.observe.CoreMetrics;
 import org.openfitnessframework.off.evaluator.policy.AddResult;
 import org.openfitnessframework.off.evaluator.policy.Page;
 import org.openfitnessframework.off.evaluator.policy.PolicyKind;
@@ -51,7 +52,23 @@ public final class PolicyRepository {
           + " WHERE v.organisation = :org AND v.digest = :digest"
           + ") x ON x.seq = v.seq ORDER BY v.seq LIMIT 1";
 
+  /** The fixed names of the queries, the values of the label {@code query}. */
+  public static final List<String> QUERIES =
+      List.of(
+          "insert",
+          "versions",
+          "read",
+          "newest",
+          "version_by_digest",
+          "read_by_digest",
+          "policies",
+          "versions_of",
+          "authorized",
+          "retire",
+          "pseudonymise");
+
   private final Jdbi jdbi;
+  private final CoreMetrics metrics;
 
   /**
    * Creates the repository.
@@ -59,7 +76,19 @@ public final class PolicyRepository {
    * @param dataSource connections to the {@code ova} database
    */
   public PolicyRepository(DataSource dataSource) {
+    this(dataSource, CoreMetrics.NONE);
+  }
+
+  /**
+   * Creates the repository that reports the duration of every query under its fixed name (PROJ-13):
+   * {@link #QUERIES}.
+   *
+   * @param dataSource connections to the {@code ova} database
+   * @param metrics receives the query durations
+   */
+  public PolicyRepository(DataSource dataSource, CoreMetrics metrics) {
     this.jdbi = Jdbi.create(dataSource);
+    this.metrics = Objects.requireNonNull(metrics, "metrics");
   }
 
   /**
@@ -85,42 +114,44 @@ public final class PolicyRepository {
       PolicyKind kind,
       String sub,
       Instant at) {
-    return run(() ->
-        jdbi.inTransaction(h -> {
-          Optional<Long> seq =
-              h.createQuery(
-                      "INSERT INTO policy_version"
-                          + " (organisation, policy_id, version, digest, content, size,"
-                          + " kind)"
-                          + " VALUES (:org, :policyId, :version, :digest, :content, :size,"
-                          + " :kind)"
-                          + " ON CONFLICT DO NOTHING RETURNING seq")
-                  .bind("org", organisation)
-                  .bind("policyId", policyId)
-                  .bind("version", version)
-                  .bind("digest", digest)
-                  .bind("content", content)
-                  .bind("size", content.length)
-                  .bind("kind", kind.code())
-                  .mapTo(Long.class)
-                  .findOne();
-          if (seq.isPresent()) {
-            record(h, seq.get(), kind.code(), sub, at);
-            return new AddResult.Added(versionBySeq(h, seq.get()));
-          }
-          Optional<PolicyVersion> same =
-              find(h, organisation, VersionRef.byDigest(policyId, digest));
-          if (same.isPresent()) {
-            return same.get().retired()
-                ? new AddResult.RetiredVersion(same.get())
-                : new AddResult.AlreadyStored(same.get());
-          }
-          PolicyVersion conflict =
-              find(h, organisation, VersionRef.byVersion(policyId, version))
-                  .orElseThrow(
-                      () -> new IllegalStateException("insert refused without a conflict"));
-          return new AddResult.VersionConflict(policyId, version, conflict.digest());
-        }));
+    return run(
+        "insert",
+        () ->
+            jdbi.inTransaction(h -> {
+              Optional<Long> seq =
+                  h.createQuery(
+                          "INSERT INTO policy_version"
+                              + " (organisation, policy_id, version, digest, content, size,"
+                              + " kind)"
+                              + " VALUES (:org, :policyId, :version, :digest, :content, :size,"
+                              + " :kind)"
+                              + " ON CONFLICT DO NOTHING RETURNING seq")
+                      .bind("org", organisation)
+                      .bind("policyId", policyId)
+                      .bind("version", version)
+                      .bind("digest", digest)
+                      .bind("content", content)
+                      .bind("size", content.length)
+                      .bind("kind", kind.code())
+                      .mapTo(Long.class)
+                      .findOne();
+              if (seq.isPresent()) {
+                record(h, seq.get(), kind.code(), sub, at);
+                return new AddResult.Added(versionBySeq(h, seq.get()));
+              }
+              Optional<PolicyVersion> same =
+                  find(h, organisation, VersionRef.byDigest(policyId, digest));
+              if (same.isPresent()) {
+                return same.get().retired()
+                    ? new AddResult.RetiredVersion(same.get())
+                    : new AddResult.AlreadyStored(same.get());
+              }
+              PolicyVersion conflict =
+                  find(h, organisation, VersionRef.byVersion(policyId, version))
+                      .orElseThrow(
+                          () -> new IllegalStateException("insert refused without a conflict"));
+              return new AddResult.VersionConflict(policyId, version, conflict.digest());
+            }));
   }
 
   /**
@@ -130,12 +161,14 @@ public final class PolicyRepository {
    * @return the versions, retired ones included
    */
   public List<PolicyVersion> versions(String organisation) {
-    return run(() ->
-        jdbi.withHandle(h ->
-            h.createQuery(SELECT_VERSION + " WHERE v.organisation = :org ORDER BY v.seq")
-                .bind("org", organisation)
-                .map((rs, ctx) -> version(rs))
-                .list()));
+    return run(
+        "versions",
+        () ->
+            jdbi.withHandle(h ->
+                h.createQuery(SELECT_VERSION + " WHERE v.organisation = :org ORDER BY v.seq")
+                    .bind("org", organisation)
+                    .map((rs, ctx) -> version(rs))
+                    .list()));
   }
 
   /**
@@ -146,18 +179,20 @@ public final class PolicyRepository {
    * @return the version, empty if the organisation has no such version
    */
   public Optional<StoredPolicy> read(String organisation, VersionRef ref) {
-    return run(() ->
-        jdbi.withHandle(h ->
-            h.createQuery(
-                    "SELECT v.content, x.* FROM policy_version v JOIN ("
-                        + SELECT_VERSION
-                        + ") x ON x.seq = v.seq WHERE "
-                        + condition("v", ref))
-                .bind("org", organisation)
-                .bind("policyId", ref.policyId())
-                .bind("key", key(ref))
-                .map((rs, ctx) -> new StoredPolicy(version(rs), rs.getBytes("content")))
-                .findOne()));
+    return run(
+        "read",
+        () ->
+            jdbi.withHandle(h ->
+                h.createQuery(
+                        "SELECT v.content, x.* FROM policy_version v JOIN ("
+                            + SELECT_VERSION
+                            + ") x ON x.seq = v.seq WHERE "
+                            + condition("v", ref))
+                    .bind("org", organisation)
+                    .bind("policyId", ref.policyId())
+                    .bind("key", key(ref))
+                    .map((rs, ctx) -> new StoredPolicy(version(rs), rs.getBytes("content")))
+                    .findOne()));
   }
 
   /**
@@ -168,16 +203,18 @@ public final class PolicyRepository {
    * @return the version, empty if there is none
    */
   public Optional<PolicyVersion> newest(String organisation, String policyId) {
-    return run(() ->
-        jdbi.withHandle(h ->
-            h.createQuery(
-                    SELECT_VERSION
-                        + " WHERE v.organisation = :org AND v.policy_id = :policyId"
-                        + " AND NOT v.retired ORDER BY v.seq DESC LIMIT 1")
-                .bind("org", organisation)
-                .bind("policyId", policyId)
-                .map((rs, ctx) -> version(rs))
-                .findOne()));
+    return run(
+        "newest",
+        () ->
+            jdbi.withHandle(h ->
+                h.createQuery(
+                        SELECT_VERSION
+                            + " WHERE v.organisation = :org AND v.policy_id = :policyId"
+                            + " AND NOT v.retired ORDER BY v.seq DESC LIMIT 1")
+                    .bind("org", organisation)
+                    .bind("policyId", policyId)
+                    .map((rs, ctx) -> version(rs))
+                    .findOne()));
   }
 
   /**
@@ -189,13 +226,15 @@ public final class PolicyRepository {
    * @return the version, empty if the organisation has no such version
    */
   public Optional<PolicyVersion> versionByDigest(String organisation, String digest) {
-    return run(() ->
-        jdbi.withHandle(h ->
-            h.createQuery(VERSION_BY_DIGEST)
-                .bind("org", organisation)
-                .bind("digest", digest)
-                .map((rs, ctx) -> version(rs))
-                .findOne()));
+    return run(
+        "version_by_digest",
+        () ->
+            jdbi.withHandle(h ->
+                h.createQuery(VERSION_BY_DIGEST)
+                    .bind("org", organisation)
+                    .bind("digest", digest)
+                    .map((rs, ctx) -> version(rs))
+                    .findOne()));
   }
 
   /**
@@ -206,13 +245,15 @@ public final class PolicyRepository {
    * @return the version, empty if the organisation has no such version
    */
   public Optional<StoredPolicy> readByDigest(String organisation, String digest) {
-    return run(() ->
-        jdbi.withHandle(h ->
-            h.createQuery(READ_BY_DIGEST)
-                .bind("org", organisation)
-                .bind("digest", digest)
-                .map((rs, ctx) -> new StoredPolicy(version(rs), rs.getBytes("content")))
-                .findOne()));
+    return run(
+        "read_by_digest",
+        () ->
+            jdbi.withHandle(h ->
+                h.createQuery(READ_BY_DIGEST)
+                    .bind("org", organisation)
+                    .bind("digest", digest)
+                    .map((rs, ctx) -> new StoredPolicy(version(rs), rs.getBytes("content")))
+                    .findOne()));
   }
 
   /**
@@ -230,14 +271,16 @@ public final class PolicyRepository {
       String organisation, @Nullable String afterPolicyId, int limit) {
     String sql = policiesSql(afterPolicyId != null);
     List<PolicySummary> rows =
-        run(() ->
-            jdbi.withHandle(h -> {
-              var query = h.createQuery(sql).bind("org", organisation).bind("fetch", limit + 1);
-              if (afterPolicyId != null) {
-                query.bind("after", afterPolicyId);
-              }
-              return query.map((rs, ctx) -> summary(rs)).list();
-            }));
+        run(
+            "policies",
+            () ->
+                jdbi.withHandle(h -> {
+                  var query = h.createQuery(sql).bind("org", organisation).bind("fetch", limit + 1);
+                  if (afterPolicyId != null) {
+                    query.bind("after", afterPolicyId);
+                  }
+                  return query.map((rs, ctx) -> summary(rs)).list();
+                }));
     if (rows.size() <= limit) {
       return new Page<>(rows, null);
     }
@@ -264,21 +307,23 @@ public final class PolicyRepository {
       int limit) {
     String sql = versionsSql(version != null, beforePosition != null);
     List<Map.Entry<Long, PolicyVersion>> rows =
-        run(() ->
-            jdbi.withHandle(h -> {
-              var query =
-                  h.createQuery(sql)
-                      .bind("org", organisation)
-                      .bind("policyId", policyId)
-                      .bind("fetch", limit + 1);
-              if (version != null) {
-                query.bind("version", version);
-              }
-              if (beforePosition != null) {
-                query.bind("before", beforePosition.longValue());
-              }
-              return query.map((rs, ctx) -> Map.entry(rs.getLong("seq"), version(rs))).list();
-            }));
+        run(
+            "versions_of",
+            () ->
+                jdbi.withHandle(h -> {
+                  var query =
+                      h.createQuery(sql)
+                          .bind("org", organisation)
+                          .bind("policyId", policyId)
+                          .bind("fetch", limit + 1);
+                  if (version != null) {
+                    query.bind("version", version);
+                  }
+                  if (beforePosition != null) {
+                    query.bind("before", beforePosition.longValue());
+                  }
+                  return query.map((rs, ctx) -> Map.entry(rs.getLong("seq"), version(rs))).list();
+                }));
     List<PolicyVersion> versions = rows.stream().limit(limit).map(Map.Entry::getValue).toList();
     Long next = rows.size() > limit ? rows.get(limit - 1).getKey() : null;
     return new Page<>(versions, next);
@@ -291,14 +336,16 @@ public final class PolicyRepository {
    * @return pairs of policy {@code id} and digest
    */
   public List<Map.Entry<String, String>> authorized(String organisation) {
-    return run(() ->
-        jdbi.withHandle(h ->
-            h.createQuery(
-                    "SELECT policy_id, digest FROM policy_version"
-                        + " WHERE organisation = :org AND NOT retired ORDER BY seq")
-                .bind("org", organisation)
-                .map((rs, ctx) -> Map.entry(rs.getString("policy_id"), rs.getString("digest")))
-                .list()));
+    return run(
+        "authorized",
+        () ->
+            jdbi.withHandle(h ->
+                h.createQuery(
+                        "SELECT policy_id, digest FROM policy_version"
+                            + " WHERE organisation = :org AND NOT retired ORDER BY seq")
+                    .bind("org", organisation)
+                    .map((rs, ctx) -> Map.entry(rs.getString("policy_id"), rs.getString("digest")))
+                    .list()));
   }
 
   /**
@@ -311,26 +358,28 @@ public final class PolicyRepository {
    * @return {@code Retired}, {@code AlreadyRetired} or {@code NotFound}
    */
   public RetireResult retire(String organisation, VersionRef ref, String sub, Instant at) {
-    return run(() ->
-        jdbi.inTransaction(h -> {
-          Optional<Long> seq =
-              h.createQuery(
-                      "UPDATE policy_version v SET retired = true WHERE "
-                          + condition("v", ref)
-                          + " AND NOT v.retired RETURNING v.seq")
-                  .bind("org", organisation)
-                  .bind("policyId", ref.policyId())
-                  .bind("key", key(ref))
-                  .mapTo(Long.class)
-                  .findOne();
-          if (seq.isPresent()) {
-            record(h, seq.get(), "retired", sub, at);
-            return new RetireResult.Retired(versionBySeq(h, seq.get()));
-          }
-          return find(h, organisation, ref)
-              .<RetireResult>map(RetireResult.AlreadyRetired::new)
-              .orElseGet(RetireResult.NotFound::new);
-        }));
+    return run(
+        "retire",
+        () ->
+            jdbi.inTransaction(h -> {
+              Optional<Long> seq =
+                  h.createQuery(
+                          "UPDATE policy_version v SET retired = true WHERE "
+                              + condition("v", ref)
+                              + " AND NOT v.retired RETURNING v.seq")
+                      .bind("org", organisation)
+                      .bind("policyId", ref.policyId())
+                      .bind("key", key(ref))
+                      .mapTo(Long.class)
+                      .findOne();
+              if (seq.isPresent()) {
+                record(h, seq.get(), "retired", sub, at);
+                return new RetireResult.Retired(versionBySeq(h, seq.get()));
+              }
+              return find(h, organisation, ref)
+                  .<RetireResult>map(RetireResult.AlreadyRetired::new)
+                  .orElseGet(RetireResult.NotFound::new);
+            }));
   }
 
   /**
@@ -341,22 +390,24 @@ public final class PolicyRepository {
    * @return the counts; the pseudonym only if a record changed
    */
   public Pseudonymisation pseudonymise(String sub, String pseudonym) {
-    return run(() ->
-        jdbi.inTransaction(h ->
-            h.createQuery(
-                    "WITH changed AS (UPDATE policy_change SET sub = :pseudonym"
-                        + " WHERE sub = :sub RETURNING version_seq)"
-                        + " SELECT count(*) AS records,"
-                        + " count(DISTINCT v.organisation) AS organisations"
-                        + " FROM changed c JOIN policy_version v ON v.seq = c.version_seq")
-                .bind("pseudonym", pseudonym)
-                .bind("sub", sub)
-                .map((rs, ctx) -> {
-                  int records = rs.getInt("records");
-                  return new Pseudonymisation(
-                      records == 0 ? null : pseudonym, records, rs.getInt("organisations"));
-                })
-                .one()));
+    return run(
+        "pseudonymise",
+        () ->
+            jdbi.inTransaction(h ->
+                h.createQuery(
+                        "WITH changed AS (UPDATE policy_change SET sub = :pseudonym"
+                            + " WHERE sub = :sub RETURNING version_seq)"
+                            + " SELECT count(*) AS records,"
+                            + " count(DISTINCT v.organisation) AS organisations"
+                            + " FROM changed c JOIN policy_version v ON v.seq = c.version_seq")
+                    .bind("pseudonym", pseudonym)
+                    .bind("sub", sub)
+                    .map((rs, ctx) -> {
+                      int records = rs.getInt("records");
+                      return new Pseudonymisation(
+                          records == 0 ? null : pseudonym, records, rs.getInt("organisations"));
+                    })
+                    .one()));
   }
 
   private static void record(Handle h, long versionSeq, String action, String sub, Instant at) {
@@ -474,11 +525,15 @@ public final class PolicyRepository {
     return Objects.requireNonNull(rs.getObject(column, OffsetDateTime.class)).toInstant();
   }
 
-  private static <T> T run(Supplier<T> work) {
+  /** Runs one query under its fixed name and reports its duration (PROJ-13, AC-18). */
+  private <T> T run(String query, Supplier<T> work) {
+    long start = System.nanoTime();
     try {
       return work.get();
     } catch (JdbiException e) {
       throw new StoreUnavailableException(e);
+    } finally {
+      metrics.query(query, System.nanoTime() - start);
     }
   }
 }

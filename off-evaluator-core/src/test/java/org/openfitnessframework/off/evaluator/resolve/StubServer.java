@@ -55,6 +55,10 @@ final class StubServer implements AutoCloseable {
   private final Map<String, Reply> answers = new ConcurrentHashMap<>();
   private volatile long defaultDelayMillis;
   final List<String> requests = new CopyOnWriteArrayList<>();
+
+  /** Per request target, the {@code X-Request-Id} it was sent with; "" for none. */
+  final Map<String, String> requestIds = new ConcurrentHashMap<>();
+
   private final AtomicInteger inFlight = new AtomicInteger();
   private final AtomicInteger maxInFlight = new AtomicInteger();
 
@@ -101,6 +105,8 @@ final class StubServer implements AutoCloseable {
         target += "?" + exchange.getRequestURI().getRawQuery();
       }
       requests.add(target);
+      String requestId = exchange.getRequestHeaders().getFirst("X-Request-Id");
+      requestIds.put(target, requestId == null ? "" : requestId);
       Reply answer = answers.getOrDefault(target, Reply.status(404));
       long delay = Math.max(answer.delayMillis(), defaultDelayMillis);
       if (delay > 0) {

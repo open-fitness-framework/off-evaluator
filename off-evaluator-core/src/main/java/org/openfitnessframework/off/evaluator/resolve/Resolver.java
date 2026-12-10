@@ -40,8 +40,12 @@ import org.openfitnessframework.off.evaluator.fetch.FetchResult;
 import org.openfitnessframework.off.evaluator.fetch.FetchRules;
 import org.openfitnessframework.off.evaluator.fetch.Fetcher;
 import org.openfitnessframework.off.evaluator.fetch.HostResolver;
+import org.openfitnessframework.off.evaluator.observe.CoreMetrics;
+import org.openfitnessframework.off.evaluator.observe.LogContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
+import org.slf4j.spi.LoggingEventBuilder;
 
 /**
  * Loads and verifies every artifact a request pins, before off-core evaluates (PROJ-6). Each
@@ -100,6 +104,9 @@ public final class Resolver {
 
   private static final String ACCEPT = "*/*";
 
+  /** The metric result of a source that delivered the artifact. */
+  static final String RESOLVED = "resolved";
+
   private static final Pattern RFC_3339 =
       Pattern.compile(
           "\\d{4}-\\d{2}-\\d{2}[Tt]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-]\\d{2}:\\d{2})");
@@ -112,6 +119,7 @@ public final class Resolver {
   private final ArtifactCache cache;
   private final Semaphore instancePermits;
   private final long maxTotalBytes;
+  private final CoreMetrics metrics;
 
   /**
    * Creates the resolver.
@@ -150,6 +158,31 @@ public final class Resolver {
       @Nullable TrustPolicySource policies,
       Clock clock,
       long maxTotalBytes) {
+    this(settings, rules, hostResolver, policies, clock, maxTotalBytes, CoreMetrics.NONE);
+  }
+
+  /**
+   * Creates the resolver with a total for all artifacts of one evaluation and the metrics it
+   * reports to (PROJ-13).
+   *
+   * @param settings sources and limits
+   * @param rules the fetch rules (allowlist, extra CA certificates)
+   * @param hostResolver resolves host names for the fetcher
+   * @param policies the only source of trust policies; {@code null} if there is none
+   * @param clock decides the deadline
+   * @param maxTotalBytes most bytes of all resolved artifacts of one evaluation, greater than zero
+   *     and at most {@link #MAX_TOTAL_BYTES}
+   * @param metrics receives each source's answer and each fetch's duration
+   */
+  public Resolver(
+      ResolverSettings settings,
+      FetchRules rules,
+      HostResolver hostResolver,
+      @Nullable TrustPolicySource policies,
+      Clock clock,
+      long maxTotalBytes,
+      CoreMetrics metrics) {
+    this.metrics = Objects.requireNonNull(metrics, "metrics");
     this.settings = Objects.requireNonNull(settings, "settings");
     this.rules = Objects.requireNonNull(rules, "rules");
     this.policies = policies;
@@ -177,6 +210,15 @@ public final class Resolver {
    */
   public long maxTotalBytes() {
     return maxTotalBytes;
+  }
+
+  /**
+   * Bytes the artifact cache holds now (PROJ-13, {@code ova_fetch_cache_bytes}).
+   *
+   * @return bytes
+   */
+  public long cacheBytes() {
+    return cache.size();
   }
 
   /**
@@ -219,6 +261,28 @@ public final class Resolver {
       List<byte[]> supplied,
       PinnedArtifacts pinned,
       Allowance allowance) {
+    return resolve(organisation, supplied, pinned, allowance, null);
+  }
+
+  /**
+   * Resolves every pinned artifact as {@link #resolve(String, List, PinnedArtifacts, Allowance)},
+   * and sends the request id with every fetch from the OFC, and only there (PROJ-13, AC-9). The
+   * fetch threads log with the request id.
+   *
+   * @param organisation the caller's organisation, for the trust policy; {@code null} if none
+   * @param supplied files the caller supplied, matched by the SHA-256 the OVA computes
+   * @param pinned the pinned artifacts
+   * @param allowance the evaluation's allowance
+   * @param requestId the request id, {@code null} for none
+   * @return the verified bytes and the record, or the limit that ended the resolution
+   * @throws RuntimeException the trust policy source's or the allowance's failure
+   */
+  public ResolveResult resolve(
+      @Nullable String organisation,
+      List<byte[]> supplied,
+      PinnedArtifacts pinned,
+      Allowance allowance,
+      @Nullable String requestId) {
     Instant deadline = clock.instant().plus(settings.deadline());
     SuppliedFiles files = new SuppliedFiles(supplied);
     List<Key> order = new ArrayList<>();
@@ -238,7 +302,10 @@ public final class Resolver {
     try {
       CompletionService<Walk> completion = new ExecutorCompletionService<>(executor);
       for (Task task : tasks) {
-        completion.submit(() -> walk(task, organisation, files, evaluationPermits, guard));
+        completion.submit(
+            LogContext.with(
+                requestId,
+                () -> walk(task, organisation, files, evaluationPermits, guard, requestId)));
       }
       Map<Task, Walk> walks = new HashMap<>();
       Map<ArtifactRef, byte[]> resolved = new LinkedHashMap<>();
@@ -326,7 +393,8 @@ public final class Resolver {
       @Nullable String organisation,
       SuppliedFiles files,
       Semaphore evaluationPermits,
-      Allowance allowance)
+      Allowance allowance,
+      @Nullable String requestId)
       throws InterruptedException {
     ArtifactRef ref = task.ref();
     List<AskedSource> asked = new ArrayList<>();
@@ -335,9 +403,10 @@ public final class Resolver {
         Optional<byte[]> stored = policies.find(organisation, ref);
         if (stored.isPresent() && matches(ref, stored.get())) {
           allowance.take(stored.get().length);
+          metrics.artifactResolution(CoreMetrics.STORE, RESOLVED);
           return Walk.resolved(task, asked, POLICY_STORE, false, stored.get(), true);
         }
-        asked.add(new AskedSource(POLICY_STORE, new Answer.NotFound()));
+        asked.add(answered(POLICY_STORE, new Answer.NotFound()));
       }
       return Walk.missing(task, asked);
     }
@@ -345,10 +414,11 @@ public final class Resolver {
     if (!files.files.isEmpty()) {
       Optional<byte[]> file = files.usable(ref.digest());
       if (file.isPresent()) {
+        metrics.artifactResolution(CoreMetrics.SUPPLIED, RESOLVED);
         return Walk.resolved(task, asked, SUPPLIED, false, file.get(), false);
       }
       asked.add(
-          new AskedSource(
+          answered(
               SUPPLIED,
               files.oversized(ref.digest()) ? new Answer.TooLarge() : new Answer.NotFound()));
     }
@@ -356,6 +426,7 @@ public final class Resolver {
     Optional<ArtifactCache.Hit> hit = cache.get(ref.digest());
     if (hit.isPresent()) {
       allowance.take(hit.get().bytes().length);
+      metrics.artifactResolution(CoreMetrics.CACHE, RESOLVED);
       return Walk.resolved(task, asked, hit.get().source(), true, hit.get().bytes(), true);
     }
 
@@ -379,7 +450,7 @@ public final class Resolver {
       try {
         location = prefix.under(ref.id(), rules);
       } catch (IllegalArgumentException e) {
-        asked.add(new AskedSource(ID_LOCATION, new Answer.Unavailable("refused")));
+        asked.add(answered(ID_LOCATION, new Answer.Unavailable("refused")));
         break;
       }
       if (location.isPresent()) {
@@ -392,13 +463,14 @@ public final class Resolver {
       if (Thread.currentThread().isInterrupted()) {
         throw new InterruptedException("resolution cancelled");
       }
-      Fetched fetched = fetch(network, source, ref, evaluationPermits, allowance);
+      Fetched fetched = fetch(network, source, ref, evaluationPermits, allowance, requestId);
       byte[] bytes = fetched.bytes();
       if (bytes != null) {
         cache.put(ref.digest(), bytes, source.name());
+        metrics.artifactResolution(metricSource(source.name()), RESOLVED);
         return Walk.resolved(task, asked, source.name(), false, bytes, true);
       }
-      asked.add(new AskedSource(source.name(), Objects.requireNonNull(fetched.answer())));
+      asked.add(answered(source.name(), Objects.requireNonNull(fetched.answer())));
     }
     return Walk.missing(task, asked);
   }
@@ -408,26 +480,45 @@ public final class Resolver {
       Source source,
       ArtifactRef ref,
       Semaphore evaluationPermits,
-      Allowance allowance)
+      Allowance allowance,
+      @Nullable String requestId)
       throws InterruptedException {
     evaluationPermits.acquire();
     try {
       instancePermits.acquire();
       try {
         long start = System.nanoTime();
-        FetchResult result = network.get(source.location(), ACCEPT, allowance);
+        // AC-9: only the OFC gets the request id; mirrors and id locations are third parties
+        FetchResult result =
+            network.get(source.location(), ACCEPT, allowance, source.ofc() ? requestId : null);
         Fetched fetched = fetched(result, source, ref);
         if (fetched.bytes() == null && result instanceof FetchResult.Fetched unused) {
           allowance.give(unused.body().length);
         }
-        LOG.info(
-            "fetch source={} scheme={} host={} path={} answer={} durationMs={}",
-            source.name(),
-            source.location().scheme(),
-            source.location().host(),
-            source.location().path(),
-            fetched.logText(),
-            (System.nanoTime() - start) / 1_000_000);
+        long nanos = System.nanoTime() - start;
+        metrics.artifactFetch(metricSource(source.name()), nanos);
+        Answer answer = fetched.answer();
+        // AC-13: the artifact or a not-found answer at DEBUG, every other failure at WARN
+        // a fetch cancelled with its evaluation (the caller left) is no failure of the source
+        Level level =
+            answer == null
+                    || answer instanceof Answer.NotFound
+                    || answer instanceof Answer.Deleted
+                    || Thread.currentThread().isInterrupted()
+                ? Level.DEBUG
+                : Level.WARN;
+        LoggingEventBuilder event =
+            LOG.atLevel(level)
+                .setMessage("artifact.fetch")
+                .addKeyValue("source", source.name())
+                .addKeyValue("scheme", source.location().scheme())
+                .addKeyValue("host", source.location().host())
+                .addKeyValue("path", source.location().path())
+                .addKeyValue("answer", answer == null ? RESOLVED : answer.name());
+        if (answer instanceof Answer.Unavailable unavailable) {
+          event = event.addKeyValue("cause", unavailable.cause());
+        }
+        event.addKeyValue("durationMs", nanos / 1_000_000).log();
         return fetched;
       } finally {
         instancePermits.release();
@@ -515,6 +606,23 @@ public final class Resolver {
                     && Character.getType(c) != Character.SURROGATE);
   }
 
+  /** Records a source's answer and reports it to the metrics. */
+  private AskedSource answered(String source, Answer answer) {
+    metrics.artifactResolution(metricSource(source), answer.name());
+    return new AskedSource(source, answer);
+  }
+
+  /** The metric's source for a source of the resolution record: mirrors count together. */
+  static String metricSource(String source) {
+    return switch (source) {
+      case SUPPLIED -> CoreMetrics.SUPPLIED;
+      case POLICY_STORE -> CoreMetrics.STORE;
+      case OFC -> CoreMetrics.OFC;
+      case ID_LOCATION -> CoreMetrics.ID;
+      default -> source.startsWith(MIRROR) ? CoreMetrics.MIRROR : CoreMetrics.CACHE;
+    };
+  }
+
   private static boolean matches(ArtifactRef ref, byte[] bytes) {
     return bytes.length <= MAX_ARTIFACT_BYTES && Digests.sha256(bytes).equals(ref.digest());
   }
@@ -563,15 +671,6 @@ public final class Resolver {
   private record Fetched(byte @Nullable [] bytes, @Nullable Answer answer) {
     static Fetched answer(Answer answer) {
       return new Fetched(null, answer);
-    }
-
-    String logText() {
-      if (answer == null) {
-        return "resolved";
-      }
-      return answer instanceof Answer.Unavailable u
-          ? "unavailable (" + u.cause() + ")"
-          : answer.name();
     }
   }
 
