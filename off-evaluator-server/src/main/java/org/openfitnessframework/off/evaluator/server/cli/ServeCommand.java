@@ -17,6 +17,7 @@ import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.model.Evaluator;
 import org.openfitnessframework.off.evaluator.build.BuildPolicies;
 import org.openfitnessframework.off.evaluator.build.OfcDiscovery;
+import org.openfitnessframework.off.evaluator.build.OpenTrustPolicies;
 import org.openfitnessframework.off.evaluator.build.RequestBuilder;
 import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
 import org.openfitnessframework.off.evaluator.definition.SupportedSet;
@@ -27,6 +28,7 @@ import org.openfitnessframework.off.evaluator.fetch.FetchLocation;
 import org.openfitnessframework.off.evaluator.fetch.FetchRules;
 import org.openfitnessframework.off.evaluator.fetch.Fetcher;
 import org.openfitnessframework.off.evaluator.fetch.HostResolver;
+import org.openfitnessframework.off.evaluator.policy.OpenTrust;
 import org.openfitnessframework.off.evaluator.policy.PolicyDrafts;
 import org.openfitnessframework.off.evaluator.policy.PolicyStore;
 import org.openfitnessframework.off.evaluator.resolve.Resolver;
@@ -215,7 +217,10 @@ final class ServeCommand implements Callable<Integer> {
                         resolverSettings.fetchTimeout(),
                         clock,
                         metrics),
-                clock),
+                clock,
+                new OpenTrust(fetchRules, HostResolver.SYSTEM),
+                OpenTrustPolicies.store(store),
+                metrics),
             budget,
             clock,
             uuids,

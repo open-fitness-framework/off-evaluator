@@ -5,12 +5,14 @@ import org.openfitnessframework.off.core.value.Timestamps;
 import org.openfitnessframework.off.evaluator.build.BuildViolation;
 import org.openfitnessframework.off.evaluator.build.DiscoveryRecord;
 import org.openfitnessframework.off.evaluator.build.OfcDiscovery;
+import org.openfitnessframework.off.evaluator.build.OpenTrustRecord;
+import org.openfitnessframework.off.evaluator.policy.OpenTrust;
 import org.openfitnessframework.off.evaluator.resolve.Answer;
 import org.openfitnessframework.off.evaluator.resolve.AskedSource;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** The JSON members of build answers and problems (PROJ-11). */
+/** The JSON members of build answers and problems (PROJ-11, PROJ-12). */
 public final class BuildJson {
 
   private BuildJson() {}
@@ -42,6 +44,61 @@ public final class BuildJson {
     reports.put("withdrawnPinned", discovery.withdrawnPinned());
     reports.put("stopped", discovery.stopped());
     return node;
+  }
+
+  /**
+   * {@code record.openTrust} (PROJ-12, AC-16).
+   *
+   * @param record the generated policy's record
+   * @return the member
+   */
+  public static ObjectNode openTrust(OpenTrustRecord record) {
+    ObjectNode node = Responses.JSON.createObjectNode();
+    node.put("policy", record.policy().apiName());
+    node.set("issuers", issuers(record.issuers()));
+    ArrayNode notes = node.putArray("notes");
+    for (OpenTrust.Note note : record.notes()) {
+      ObjectNode entry = notes.addObject();
+      entry.put("issuer", note.issuer());
+      entry.put("code", note.code().name());
+      String kid = note.kid();
+      Integer position = note.position();
+      if (kid != null) {
+        entry.put("kid", kid);
+      } else if (position != null) {
+        entry.put("position", position.intValue());
+      }
+    }
+    return node;
+  }
+
+  /**
+   * The issuers of {@code record.openTrust} and of {@code OPEN_TRUST_NO_ISSUER} (PROJ-12, AC-8,
+   * AC-16).
+   *
+   * @param issuers every issuer considered, sorted by URI
+   * @return {@code [{"issuer": …, "trusted": …, "keys" | "code" [, "cause"]}, …]}
+   */
+  public static ArrayNode issuers(List<OpenTrust.IssuerOutcome> issuers) {
+    ArrayNode list = Responses.JSON.createArrayNode();
+    for (OpenTrust.IssuerOutcome outcome : issuers) {
+      ObjectNode entry = list.addObject();
+      entry.put("issuer", outcome.issuer());
+      entry.put("trusted", outcome.trusted());
+      Integer keys = outcome.keys();
+      OpenTrust.Code code = outcome.code();
+      if (keys != null) {
+        entry.put("keys", keys.intValue());
+      }
+      if (code != null) {
+        entry.put("code", code.name());
+      }
+      String cause = outcome.cause();
+      if (cause != null) {
+        entry.put("cause", cause);
+      }
+    }
+    return list;
   }
 
   /**

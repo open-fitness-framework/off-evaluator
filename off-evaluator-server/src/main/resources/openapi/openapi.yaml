@@ -605,6 +605,18 @@ paths:
         catalogue during the search answers 503 OFC_UNAVAILABLE: a build never evaluates a partial
         set. More than 10,000 reports stops the search, and the decision is the evaluation error
         RESOURCE_LIMIT. The OVA stores no request, decision or record.
+
+        Open trust: send `trust: "open"` instead of `trustPolicy` when you have not decided whom
+        to trust. After the search, the OVA takes the distinct issuers the catalogue listed for
+        the pinned reports, fetches each issuer's JWKS at its `https` issuer URI (no other source,
+        nothing cached) and generates the policy `urn:ova:open-trust`: every issuer with a usable
+        EC P-256 key, trusted for the profile's definitions. An issuer whose keys cannot be used
+        is left out and its reports are excluded (`UNTRUSTED_ISSUER`); `record.openTrust` says
+        why. The policy's `version` is the SHA-256 of its content; it is stored in your
+        organisation as a `generated` version (or the identical version is reused), pinned, and
+        listed, read, compared and retired like any other version. The evidence-set statement
+        (first line of `limitations`) ends with "Open trust: no curated trust policy was
+        applied; …", so nobody mistakes the decision for one under a reviewed policy.
       tags: [Evaluation]
       parameters:
         - name: decidedAt
@@ -664,7 +676,10 @@ paths:
             PROFILE_NOT_FOUND (`sources`: each source asked for the profile and its answer, also
             named in `detail`; empty when the catalogue lists no profile for the purpose) or
             PROFILE_AMBIGUOUS (`versions`: every listed profile version, sorted by `id`, then
-            digest value).
+            digest value). Open trust only: OPEN_TRUST_NO_ISSUER (`issuers`: every issuer
+            considered with its code; empty when no report was pinned; nothing is stored) or
+            OPEN_TRUST_RETIRED (`digest`: your organisation retired exactly the generated
+            policy).
           headers:
             Cache-Control:
               $ref: "#/components/headers/NoStore"
@@ -1289,9 +1304,9 @@ components:
     BuildBody:
       type: object
       description: >-
-        A build. Exactly one of `profile` and `purpose`. Any other member is refused
-        (BUILD_INVALID), so that typos are not ignored.
-      required: [subject, trustPolicy]
+        A build. Exactly one of `profile` and `purpose`, and exactly one of `trustPolicy` and
+        `trust`. Any other member is refused (BUILD_INVALID), so that typos are not ignored.
+      required: [subject]
       additionalProperties: false
       properties:
         subject:
@@ -1306,6 +1321,7 @@ components:
           description: An absolute URI; the catalogue must list exactly one profile version for it.
         trustPolicy:
           type: object
+          description: Your organisation's curated policy to pin; not together with `trust`.
           required: [id]
           additionalProperties: false
           properties:
@@ -1313,6 +1329,12 @@ components:
               type: string
             digest:
               $ref: "#/components/schemas/Digest"
+        trust:
+          type: string
+          enum: [open]
+          description: >-
+            `open` instead of `trustPolicy`: generate, store and pin an open-trust policy from the
+            issuers of the pinned reports (see the operation's description).
         scope:
           type: object
           description: "Default `{\"kind\": \"whole\"}`; any other kind is passed on for the evaluation."
@@ -1449,6 +1471,85 @@ components:
           type: array
           items:
             type: string
+    OpenTrust:
+      type: object
+      description: >-
+        Open-trust builds only: how the generated policy `urn:ova:open-trust` came to be pinned,
+        every issuer considered and the keys left out. Trusting an issuer here says only that its
+        keys were usable, never that its reports are valid or fit.
+      required: [policy, issuers, notes]
+      additionalProperties: false
+      properties:
+        policy:
+          type: string
+          enum: [stored, reused, generated]
+          description: >-
+            `stored`: added to your organisation as a new `generated` version; `reused`: your
+            organisation already held exactly these bytes; `generated`: the command line, which
+            stores nothing.
+        issuers:
+          type: array
+          description: Every issuer the catalogue listed for the pinned reports, sorted by URI.
+          items:
+            $ref: "#/components/schemas/OpenTrustIssuer"
+        notes:
+          type: array
+          description: >-
+            Keys left out of the policy, by issuer, then code, then JWKS order: KEY_NOT_P256,
+            KEY_WITHOUT_KID, KEY_KID_NOT_HTTPS, KEY_ALG_NOT_ES256, KEY_USE_NOT_SIG or
+            DUPLICATE_KID (a key id that usable keys share, within one JWKS or across issuers);
+            with `kid`, or `position` (from 0) for a key without one.
+          items:
+            type: object
+            required: [issuer, code]
+            additionalProperties: false
+            properties:
+              issuer:
+                type: string
+              code:
+                type: string
+                enum:
+                  - KEY_NOT_P256
+                  - KEY_WITHOUT_KID
+                  - KEY_KID_NOT_HTTPS
+                  - KEY_ALG_NOT_ES256
+                  - KEY_USE_NOT_SIG
+                  - DUPLICATE_KID
+              kid:
+                type: string
+              position:
+                type: integer
+                minimum: 0
+    OpenTrustIssuer:
+      type: object
+      description: >-
+        One issuer considered for open trust: trusted with the number of keys taken, or left out
+        with a code (ISSUER_NOT_HTTPS, JWKS_UNAVAILABLE with `cause`, JWKS_TOO_LARGE,
+        JWKS_INVALID, JWKS_PRIVATE_KEY or NO_USABLE_KEY).
+      required: [issuer, trusted]
+      additionalProperties: false
+      properties:
+        issuer:
+          type: string
+        trusted:
+          type: boolean
+        keys:
+          type: integer
+          minimum: 1
+          description: Trusted issuers only, the number of keys taken.
+        code:
+          type: string
+          enum:
+            - ISSUER_NOT_HTTPS
+            - JWKS_UNAVAILABLE
+            - JWKS_TOO_LARGE
+            - JWKS_INVALID
+            - JWKS_PRIVATE_KEY
+            - NO_USABLE_KEY
+        cause:
+          type: string
+          enum: [timeout, connection, refused, status]
+          description: JWKS_UNAVAILABLE only.
     EvaluationRecord:
       type: object
       description: >-
@@ -1459,6 +1560,8 @@ components:
       properties:
         discovery:
           $ref: "#/components/schemas/Discovery"
+        openTrust:
+          $ref: "#/components/schemas/OpenTrust"
         reports:
           type: array
           description: >-
@@ -1485,7 +1588,9 @@ components:
                 $ref: "#/components/schemas/ArtifactRef"
                 description: "`duplicate` only: the entry that carries the state."
         trustPolicy:
-          description: The pinned trust policy and its state; `null` when the request is not valid.
+          description: >-
+            The pinned trust policy, its state and, for a version of your organisation, its
+            `kind`; `null` when the request is not valid.
           oneOf:
             - type: "null"
             - type: object
@@ -1499,6 +1604,12 @@ components:
                 state:
                   type: string
                   enum: [authorized, retired, not-in-store]
+                kind:
+                  type: string
+                  enum: [published, generated]
+                  description: >-
+                    How the version entered your organisation's store: published by a policy
+                    administrator or generated by open trust; absent for `not-in-store`.
         definitions:
           type: array
           description: >-
@@ -1810,6 +1921,8 @@ components:
         - POLICY_RETIRED
         - PROFILE_NOT_FOUND
         - PROFILE_AMBIGUOUS
+        - OPEN_TRUST_NO_ISSUER
+        - OPEN_TRUST_RETIRED
     Problem:
       type: object
       description: Problem details (RFC 9457). Never contains a token, request body or policy content.
@@ -1883,6 +1996,16 @@ components:
                 type: string
               digest:
                 $ref: "#/components/schemas/Digest"
+        issuers:
+          type: array
+          description: >-
+            OPEN_TRUST_NO_ISSUER only, every issuer considered (sorted by URI) with the code it
+            was left out for.
+          items:
+            $ref: "#/components/schemas/OpenTrustIssuer"
+        digest:
+          $ref: "#/components/schemas/Digest"
+          description: OPEN_TRUST_RETIRED only, the retired version with exactly the generated bytes.
         issues:
           type: array
           description: DRAFT_FAILED only, every issue of every issuer.

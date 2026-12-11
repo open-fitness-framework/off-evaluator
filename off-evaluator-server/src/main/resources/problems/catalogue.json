@@ -192,6 +192,18 @@
       "status": 422,
       "title": "Several profiles serve this purpose",
       "detail": "More than one profile version serves this purpose, and the OVA does not choose one. Pick one of the versions listed in versions and send its id and digest as profile."
+    },
+    {
+      "code": "OPEN_TRUST_NO_ISSUER",
+      "status": 422,
+      "title": "No issuer for open trust",
+      "detail": "Open trust found no issuer of the pinned reports with a usable EC P-256 key, so there is no policy to pin and no decision. Each issuer considered is listed in issuers with its code; name a curated trust policy instead, or try again once the issuers publish usable keys."
+    },
+    {
+      "code": "OPEN_TRUST_RETIRED",
+      "status": 422,
+      "title": "Open-trust policy retired",
+      "detail": "Your organisation retired exactly the policy that open trust generated for these reports, so it cannot be pinned again. Name a curated trust policy instead, or ask a policy administrator about the retired version given in digest."
     }
   ]
 }

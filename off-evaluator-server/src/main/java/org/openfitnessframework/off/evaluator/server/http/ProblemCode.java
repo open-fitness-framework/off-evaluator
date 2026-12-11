@@ -71,7 +71,11 @@ public enum ProblemCode {
   /** 422: no source holds the profile, or no profile serves the purpose (PROJ-11). */
   PROFILE_NOT_FOUND,
   /** 422: several profile versions serve the purpose (PROJ-11). */
-  PROFILE_AMBIGUOUS;
+  PROFILE_AMBIGUOUS,
+  /** 422: open trust left no issuer with a usable key (PROJ-12). */
+  OPEN_TRUST_NO_ISSUER,
+  /** 422: the generated open-trust policy is a retired version of the organisation (PROJ-12). */
+  OPEN_TRUST_RETIRED;
 
   /**
    * Returns the code in kebab case, the last segment of the problem type.

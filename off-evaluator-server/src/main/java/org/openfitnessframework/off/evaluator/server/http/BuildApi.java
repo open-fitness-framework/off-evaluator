@@ -12,16 +12,23 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.model.Digest;
 import org.openfitnessframework.off.core.value.Timestamps;
 import org.openfitnessframework.off.evaluator.build.BuildBody;
 import org.openfitnessframework.off.evaluator.build.BuildBodyReader;
 import org.openfitnessframework.off.evaluator.build.BuildOutcome;
+import org.openfitnessframework.off.evaluator.build.OpenTrustPolicies;
+import org.openfitnessframework.off.evaluator.build.OpenTrustRecord;
 import org.openfitnessframework.off.evaluator.build.RequestBuilder;
 import org.openfitnessframework.off.evaluator.evaluate.ByteBudget;
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationCapacityException;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationRecord;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationResult;
 import org.openfitnessframework.off.evaluator.observe.LogContext;
 import org.openfitnessframework.off.evaluator.server.gateway.Caller;
 import org.openfitnessframework.off.evaluator.server.metrics.OvaMetrics;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.node.ArrayNode;
 
 /**
@@ -39,6 +46,11 @@ public final class BuildApi {
 
   /** The {@code kind} of an evaluation of a built request (AC-33). */
   static final String KIND_BUILT = "built";
+
+  /** The policy-change action of a stored open-trust policy (PROJ-12, AC-21). */
+  static final String ACTION_GENERATED = "generated";
+
+  private static final Logger LOG = LoggerFactory.getLogger(BuildApi.class);
 
   /** The detail of {@code POLICY_NOT_FOUND} in a build (AC-7, AC-8). */
   static final String POLICY_NOT_FOUND_DETAIL =
@@ -141,7 +153,9 @@ public final class BuildApi {
           EvaluationApi.watched(
               LogContext.with(
                   requestId,
-                  () -> builder.build(body, caller.organisation(), given, lease, requestId)),
+                  () ->
+                      builder.build(
+                          body, caller.organisation(), caller.sub(), given, lease, requestId)),
               connection);
       if (watched.isEmpty()) {
         EvaluationApi.cancelled(start);
@@ -150,20 +164,41 @@ public final class BuildApi {
       if (connection.sentMore()) {
         ctx.header("Connection", "close");
       }
-      answer(ctx, responses, watched.get(), start);
+      answer(ctx, responses, watched.get(), caller, start);
     } catch (EvaluationCapacityException e) {
       ctx.header("Retry-After", EvaluationApi.RETRY_AFTER_CAPACITY);
       responses.problem(ctx, ProblemCode.EVALUATION_CAPACITY);
     }
   }
 
-  private void answer(Context ctx, Responses responses, BuildOutcome outcome, long start) {
+  private void answer(
+      Context ctx, Responses responses, BuildOutcome outcome, Caller caller, long start) {
     switch (outcome) {
       case BuildOutcome.Decided decided -> {
-        byte[] answer = EvaluationJson.answer(decided.decided(), decided.discovery());
+        OpenTrustRecord openTrust = decided.openTrust();
+        if (openTrust != null && openTrust.policy() == OpenTrustPolicies.Use.STORED) {
+          generated(decided.decided(), caller);
+        }
+        byte[] answer =
+            EvaluationJson.answer(decided.decided(), decided.discovery(), decided.openTrust());
         ctx.status(200).contentType(Responses.APPLICATION_JSON).result(answer);
-        EvaluationApi.decided(decided.decided(), KIND_BUILT, System.nanoTime() - start, metrics);
+        EvaluationApi.decided(
+            decided.decided(),
+            KIND_BUILT,
+            openTrust == null ? EvaluationApi.TRUST_CURATED : EvaluationApi.TRUST_OPEN,
+            System.nanoTime() - start,
+            metrics);
       }
+      case BuildOutcome.OpenTrustNoIssuer none ->
+          responses.problem(
+              ctx,
+              ProblemCode.OPEN_TRUST_NO_ISSUER,
+              p -> p.set("issuers", BuildJson.issuers(none.issuers())));
+      case BuildOutcome.OpenTrustRetired retired ->
+          responses.problem(
+              ctx,
+              ProblemCode.OPEN_TRUST_RETIRED,
+              p -> p.set("digest", EvaluationJson.digest(sha256(retired.digest()))));
       case BuildOutcome.Invalid invalid ->
           responses.problem(
               ctx,
@@ -201,6 +236,31 @@ public final class BuildApi {
               ProblemCode.PROFILE_AMBIGUOUS,
               p -> p.set("versions", BuildJson.versions(ambiguous.versions())));
     }
+  }
+
+  /**
+   * PROJ-12, AC-21: storing a generated version is a policy change, logged with the caller's {@code
+   * sub} like a publish (PROJ-13, AC-6).
+   */
+  private void generated(EvaluationResult.Decided decided, Caller caller) {
+    EvaluationRecord.PolicyEntry policy = decided.record().trustPolicy();
+    var event =
+        LOG.atInfo()
+            .setMessage("policy.change")
+            .addKeyValue("action", ACTION_GENERATED)
+            .addKeyValue("result", "changed");
+    if (policy != null) {
+      event = event.addKeyValue("digest", policy.ref().digest().value());
+    }
+    event.addKeyValue("sub", caller.sub()).log();
+    OvaMetrics m = metrics;
+    if (m != null) {
+      m.policyChange(ACTION_GENERATED, "changed", null);
+    }
+  }
+
+  private static Digest sha256(String hex) {
+    return new Digest(Digest.SHA_256, hex);
   }
 
   private static boolean isJson(@Nullable String contentType) {

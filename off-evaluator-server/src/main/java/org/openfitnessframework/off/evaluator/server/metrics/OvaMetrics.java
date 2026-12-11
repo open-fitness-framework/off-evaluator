@@ -57,6 +57,8 @@ public final class OvaMetrics implements CoreMetrics {
   private final Counter draftFetches;
   private final Histogram queryDuration;
   private final Counter discoverySearches;
+  private final Counter openTrustPolicies;
+  private final Counter openTrustIssuers;
 
   /**
    * Creates the metrics with the build's version and commit in {@code ova_build_info}.
@@ -82,8 +84,8 @@ public final class OvaMetrics implements CoreMetrics {
     evaluations =
         Counter.builder()
             .name("ova_evaluations_total")
-            .help("Decisions by kind, evaluation status and result")
-            .labelNames("kind", "status", "result")
+            .help("Decisions by kind, trust, evaluation status and result")
+            .labelNames("kind", "trust", "status", "result")
             .register(registry);
     evaluationErrors =
         Counter.builder()
@@ -94,8 +96,8 @@ public final class OvaMetrics implements CoreMetrics {
     evaluationDuration =
         Histogram.builder()
             .name("ova_evaluation_duration_seconds")
-            .help("Duration of evaluations that ended with a decision, by kind")
-            .labelNames("kind")
+            .help("Duration of evaluations that ended with a decision, by kind and trust")
+            .labelNames("kind", "trust")
             .classicOnly()
             .classicUpperBounds(SECONDS)
             .register(registry);
@@ -156,6 +158,18 @@ public final class OvaMetrics implements CoreMetrics {
             .help("Search pages a build asked the OFC for, by target and result")
             .labelNames("target", "result")
             .register(registry);
+    openTrustPolicies =
+        Counter.builder()
+            .name("ova_open_trust_policies_total")
+            .help("Open-trust builds by what became of the generated policy")
+            .labelNames("result")
+            .register(registry);
+    openTrustIssuers =
+        Counter.builder()
+            .name("ova_open_trust_issuers_total")
+            .help("Issuers considered by open-trust builds, trusted or left out")
+            .labelNames("outcome")
+            .register(registry);
     queryDuration =
         Histogram.builder()
             .name("ova_db_query_duration_seconds")
@@ -210,7 +224,8 @@ public final class OvaMetrics implements CoreMetrics {
   /**
    * One evaluation ended with a decision.
    *
-   * @param kind {@code supplied}
+   * @param kind {@code supplied} or {@code built}
+   * @param trust {@code curated} or {@code open} (PROJ-12)
    * @param status the decision's {@code evaluationStatus}
    * @param result the decision's result, {@code null} for none
    * @param errorCodes the decision's distinct error codes
@@ -219,16 +234,17 @@ public final class OvaMetrics implements CoreMetrics {
    */
   public void decision(
       String kind,
+      String trust,
       String status,
       @Nullable String result,
       Collection<String> errorCodes,
       long bytes,
       long nanos) {
-    evaluations.labelValues(kind, status, result == null ? NONE_VALUE : result).inc();
+    evaluations.labelValues(kind, trust, status, result == null ? NONE_VALUE : result).inc();
     for (String code : new LinkedHashSet<>(errorCodes)) {
       evaluationErrors.labelValues(code).inc();
     }
-    evaluationDuration.labelValues(kind).observe(seconds(nanos));
+    evaluationDuration.labelValues(kind, trust).observe(seconds(nanos));
     resolvedBytes.observe((double) bytes);
   }
 
@@ -342,6 +358,13 @@ public final class OvaMetrics implements CoreMetrics {
   @Override
   public void discoverySearch(String target, String result) {
     discoverySearches.labelValues(target, result).inc();
+  }
+
+  @Override
+  public void openTrust(String policy, int trusted, int leftOut) {
+    openTrustPolicies.labelValues(policy).inc();
+    openTrustIssuers.labelValues("trusted").inc(trusted);
+    openTrustIssuers.labelValues("left_out").inc(leftOut);
   }
 
   // --- database and definitions ----------------------------------------------------------------
