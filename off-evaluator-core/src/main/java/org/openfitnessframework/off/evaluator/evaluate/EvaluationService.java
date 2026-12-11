@@ -350,7 +350,7 @@ public final class EvaluationService {
       reports.add(
           switch (entry) {
             case InventoryEntry.Applicable a -> {
-              String id = a.report().credential().id();
+              String id = a.report().id();
               if (accepted.contains(id)) {
                 yield new ReportEntry(a.ref(), ReportStatus.ACCEPTED, List.of(), null);
               }
