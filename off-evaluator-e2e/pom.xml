@@ -15,8 +15,6 @@
 
   <properties>
     <maven.deploy.skip>true</maven.deploy.skip>
-    <!-- The E2E tests need the test environment (BASE_URL); they run only with the profile e2e -->
-    <skipTests>true</skipTests>
   </properties>
 
   <dependencies>
@@ -55,13 +53,37 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- The E2E tests need the test environment (BASE_URL); they run only with the profile
+               e2e. Unit tests of the test code (e.g. DecisionComparisonTest, PROJ-14) run always. -->
+          <excludes>
+            <exclude>**/*E2eTest.java</exclude>
+          </excludes>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
   <profiles>
     <profile>
-      <!-- .factory/setup.json "e2e": ./mvnw -B -pl off-evaluator-e2e -Pe2e verify (BASE_URL required) -->
+      <!-- .factory/setup.json "e2e": ./mvnw -B -pl off-evaluator-e2e -Pe2e verify (BASE_URL required).
+           SpecificationExamplesE2eTest runs only when OVA_EXAMPLES_DIR is set (PROJ-14). -->
       <id>e2e</id>
-      <properties>
-        <skipTests>false</skipTests>
-      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <excludes combine.self="override"/>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
     </profile>
   </profiles>
 </project>
