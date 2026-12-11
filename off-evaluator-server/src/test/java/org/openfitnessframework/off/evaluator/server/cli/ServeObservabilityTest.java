@@ -280,7 +280,7 @@ class ServeObservabilityTest {
             + result
             + "\",status=\""
             + status
-            + "\"}",
+            + "\",trust=\"curated\"}",
         1.0);
     List<String> codes = new ArrayList<>();
     decision.path("errors").forEach(e -> codes.add(e.path("code").asString()));
@@ -297,7 +297,7 @@ class ServeObservabilityTest {
     assertThat(changes).isEqualTo(expected);
     // the labelled histograms exist once something was observed
     assertThat(management("/metrics").body())
-        .contains("ova_evaluation_duration_seconds_bucket{kind=\"supplied\"")
+        .contains("ova_evaluation_duration_seconds_bucket{kind=\"supplied\",trust=\"curated\"")
         .contains("ova_artifact_fetch_duration_seconds_bucket{source=\"ofc\"");
 
     // AC-9: the OFC got the request id with the artifact and the directory lookup

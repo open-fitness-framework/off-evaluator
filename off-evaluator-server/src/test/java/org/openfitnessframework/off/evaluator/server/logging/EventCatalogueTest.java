@@ -113,6 +113,10 @@ class EventCatalogueTest {
         if (event.name().equals(JsonLineEncoder.LIBRARY_EVENT) && field.equals("message")) {
           continue;
         }
+        // PROJ-12 AC-21: a fixed value (stored, reused or refused), never policy content
+        if (event.name().equals("open-trust.generated") && field.equals("policy")) {
+          continue;
+        }
         assertThat(SENSITIVE)
             .as(event.name() + "." + field)
             .doesNotContain(field.toLowerCase(Locale.ROOT));

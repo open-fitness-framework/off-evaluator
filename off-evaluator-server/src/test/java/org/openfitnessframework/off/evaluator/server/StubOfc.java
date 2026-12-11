@@ -25,7 +25,12 @@ import org.openfitnessframework.off.core.canon.Digests;
 public final class StubOfc implements AutoCloseable {
 
   /** A listed report. */
-  public record Item(String digest, String href, String validFrom, @Nullable String withdrawnAt) {}
+  public record Item(
+      String digest, String href, String validFrom, @Nullable String withdrawnAt, String issuer) {
+    public Item(String digest, String href, String validFrom, @Nullable String withdrawnAt) {
+      this(digest, href, validFrom, withdrawnAt, Appendix.ISSUER);
+    }
+  }
 
   /** A listed profile. */
   public record Profile(String id, String version, String digest) {}
@@ -75,6 +80,19 @@ public final class StubOfc implements AutoCloseable {
     String hex = put(bytes);
     reports.add(new Item(hex, "/artifacts/sha256/" + hex, validFrom, withdrawnAt));
     return hex;
+  }
+
+  /** Lists a report under the given {@code issuer} (PROJ-12: open trust reads it). */
+  public String listReport(
+      byte[] bytes, String validFrom, @Nullable String withdrawnAt, String issuer) {
+    String hex = put(bytes);
+    reports.add(new Item(hex, "/artifacts/sha256/" + hex, validFrom, withdrawnAt, issuer));
+    return hex;
+  }
+
+  /** The bytes served at a digest. */
+  public byte[] artifact(String hex) {
+    return java.util.Objects.requireNonNull(artifacts.get(hex), hex);
   }
 
   public void override(String target, Canned answer) {
@@ -153,7 +171,9 @@ public final class StubOfc implements AutoCloseable {
               + item.digest()
               + "\"},\"href\":\""
               + item.href()
-              + "\",\"issuer\":\"https://validator.example/issuer\",\"kid\":\"k\","
+              + "\",\"issuer\":\""
+              + item.issuer()
+              + "\",\"kid\":\"k\","
               + "\"equivocation\":false,\"validFrom\":\""
               + item.validFrom()
               + "\""

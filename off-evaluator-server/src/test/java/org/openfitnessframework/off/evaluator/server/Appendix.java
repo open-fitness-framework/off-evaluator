@@ -95,6 +95,25 @@ public final class Appendix {
     return ReportSigner.sign(credential, KID, signer);
   }
 
+  /**
+   * The Appendix A report under another issuer, signed with the given key id (PROJ-12).
+   *
+   * @param id the payload {@code id}
+   * @param issuer the payload {@code issuer}
+   * @param kid the key id in the header
+   * @param signer who signs it
+   * @return the JWS bytes
+   */
+  public static byte[] report(String id, String issuer, String kid, SoftwareSigner signer) {
+    String json =
+        text(resource("report.credential.json"))
+            .replace("https://validator.example/reports/2026-0042", id)
+            .replace("\"issuer\": \"" + ISSUER + "\"", "\"issuer\": \"" + issuer + "\"");
+    FitnessReportCredential credential =
+        FitnessReportCredential.read(json.getBytes(StandardCharsets.UTF_8)).value();
+    return ReportSigner.sign(credential, kid, signer);
+  }
+
   /** The Appendix A report, signed by the trusted key. */
   public byte[] report(String id) {
     return report(id, "987", "1000", "0.987", signer);

@@ -365,6 +365,10 @@ class EvaluationApiTest {
         .isEqualTo(apiRecord.path("resolution").path("unusedFiles"));
     apiRecord.remove("resolution");
     cliRecord.remove("resolution");
+    // PROJ-12 AC-15: only a version in the organisation's store has a kind; the CLI reads files
+    assertThat(apiRecord.path("trustPolicy").path("kind").asString()).isEqualTo("published");
+    assertThat(cliRecord.path("trustPolicy").has("kind")).isFalse();
+    ((ObjectNode) apiRecord.path("trustPolicy")).remove("kind");
     assertThat(cliRecord).isEqualTo(apiRecord);
   }
 
