@@ -3,7 +3,7 @@
 # Maven runs on the platform of the build machine ($BUILDPLATFORM), never under emulation: the JAR is the
 # same for every platform, only the runtime stage is per platform. Base images are pinned by the digest of
 # their multi-platform index; Dependabot raises them.
-FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk@sha256:c861c938f5ca89b5f2c22ac53d1dc270a1b029bace4fbccb6aa7966d569656d0 AS build
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk@sha256:eb239215d8ac266fa3bee3a79b24274dcfb53ce7e762d24d2147685435b1aaec AS build
 WORKDIR /src
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml .java-version LICENSE ./
@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/root/.m2 \
     WGETRC=/src/.mvn/wgetrc ./mvnw -B -q -DskipTests package \
     && cp off-evaluator-server/target/off-evaluator-server-*-all.jar /ova.jar
 
-FROM eclipse-temurin:21-jre@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7
+FROM eclipse-temurin:25-jre@sha256:9d77fb5aea608a432ba5d27f56955e785b8f7f2f646672f702d1c662d4de556c
 ARG GIT_COMMIT=unknown
 ARG APP_VERSION=0.0.0
 LABEL org.opencontainers.image.title="off-evaluator" \
