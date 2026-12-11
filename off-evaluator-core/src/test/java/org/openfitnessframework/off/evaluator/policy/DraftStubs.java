@@ -27,20 +27,21 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 
 /** Keys and stub servers for the draft tests; everything is generated at test time. */
-final class DraftStubs {
+public final class DraftStubs {
 
   private DraftStubs() {}
 
   // --- keys --------------------------------------------------------------------------------------
 
   /** A public EC P-256 JWK as JSON members (without braces), with the given extra members. */
-  static String ecMembers() {
+  public static String ecMembers() {
     try {
       KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
       generator.initialize(new ECGenParameterSpec("secp256r1"));
@@ -57,12 +58,12 @@ final class DraftStubs {
   }
 
   /** A JWK object of a fresh EC P-256 key with {@code kid} and extra members. */
-  static String ec(String kid, String extra) {
+  public static String ec(String kid, String extra) {
     return "{" + ecMembers() + ",\"kid\":\"" + kid + "\"" + extra + "}";
   }
 
   /** A JWK object of a fresh RSA public key. */
-  static String rsa(String kid) {
+  public static String rsa(String kid) {
     try {
       KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
       generator.initialize(2048);
@@ -77,7 +78,7 @@ final class DraftStubs {
     }
   }
 
-  static String jwks(String... keys) {
+  public static String jwks(String... keys) {
     return "{\"keys\":[" + String.join(",", keys) + "]}";
   }
 
@@ -93,56 +94,60 @@ final class DraftStubs {
 
   /** A canned answer. */
   @SuppressWarnings("ArrayRecordComponent")
-  record Reply(int status, byte[] body, long delayMillis) {
-    static Reply json(String body) {
+  public record Reply(int status, byte[] body, long delayMillis) {
+    public static Reply json(String body) {
       return new Reply(200, body.getBytes(StandardCharsets.UTF_8), 0);
     }
 
-    static Reply status(int status) {
+    public static Reply status(int status) {
       return new Reply(status, new byte[0], 0);
     }
 
-    Reply delayed(long millis) {
+    public Reply delayed(long millis) {
       return new Reply(status, body, millis);
     }
   }
 
   /** An HTTP or HTTPS stub on 127.0.0.1: answers per request target, {@code 404} otherwise. */
-  static class Stub implements AutoCloseable {
+  public static class Stub implements AutoCloseable {
     final HttpServer server;
-    final Map<String, Reply> answers = new ConcurrentHashMap<>();
-    final List<String> requests = new CopyOnWriteArrayList<>();
+    public final Map<String, Reply> answers = new ConcurrentHashMap<>();
+    public final List<String> requests = new CopyOnWriteArrayList<>();
     final AtomicInteger inFlight = new AtomicInteger();
-    final AtomicInteger maxInFlight = new AtomicInteger();
+    public final AtomicInteger maxInFlight = new AtomicInteger();
 
     /** Only delayed answers to targets with this prefix count as in flight. */
-    volatile String inFlightPrefix = "\u0000none";
+    public volatile String inFlightPrefix = "\u0000none";
 
     Stub() throws IOException {
       this(HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 200));
     }
 
     Stub(HttpServer server) {
+      this(server, Executors.newVirtualThreadPerTaskExecutor());
+    }
+
+    Stub(HttpServer server, Executor executor) {
       this.server = server;
-      server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+      server.setExecutor(executor);
       server.createContext("/", this::handle);
       server.start();
     }
 
-    int port() {
+    public int port() {
       return server.getAddress().getPort();
     }
 
-    Stub answer(String target, Reply reply) {
+    public Stub answer(String target, Reply reply) {
       answers.put(target, reply);
       return this;
     }
 
-    Stub json(String target, String body) {
+    public Stub json(String target, String body) {
       return answer(target, Reply.json(body));
     }
 
-    long count(String target) {
+    public long count(String target) {
       return requests.stream().filter(target::equals).count();
     }
 
@@ -198,15 +203,17 @@ final class DraftStubs {
    * An HTTPS stub whose CA and certificate (for {@code host}) are made at test time with the JDK's
    * keytool; {@code caFile} holds the CA certificate in PEM.
    */
-  static final class TlsStub extends Stub {
-    final Path caFile;
+  public static final class TlsStub extends Stub {
+    public final Path caFile;
 
     private TlsStub(HttpsServer server, Path caFile) {
-      super(server);
+      // platform threads: the JDK's TLS server code blocks while holding monitors, which pins
+      // virtual threads to their carriers and stalls parallel handshakes
+      super(server, Executors.newCachedThreadPool());
       this.caFile = caFile;
     }
 
-    static TlsStub start(Path dir, String host) throws Exception {
+    public static TlsStub start(Path dir, String host) throws Exception {
       String password = UUID.randomUUID().toString();
       Path ca = dir.resolve("ca.p12");
       Path server = dir.resolve("server.p12");

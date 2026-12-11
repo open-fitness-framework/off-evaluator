@@ -100,6 +100,79 @@ public final class Appendix {
     return report(id, "987", "1000", "0.987", signer);
   }
 
+  /**
+   * An issuer key for open trust (PROJ-12), made at test time: its key pair and its JWK.
+   *
+   * @param kid the key's {@code kid}
+   * @param pair the key pair
+   * @param signer signs with the private key
+   */
+  public record IssuerKey(String kid, KeyPair pair, SoftwareSigner signer) {
+    /**
+     * A fresh EC P-256 key.
+     *
+     * @param kid its {@code kid}
+     * @return the key
+     */
+    public static IssuerKey of(String kid) {
+      KeyPair pair = keyPair();
+      return new IssuerKey(kid, pair, SoftwareSigner.fromPkcs8(pair.getPrivate().getEncoded()));
+    }
+
+    /**
+     * The public JWK with {@code kid}, {@code alg} {@code ES256} and {@code use} {@code sig}.
+     *
+     * @return the JSON object
+     */
+    public String jwk() {
+      ECPublicKey key = (ECPublicKey) pair.getPublic();
+      return "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\""
+          + x()
+          + "\",\"y\":\""
+          + coordinate(key.getW().getAffineY().toByteArray())
+          + "\",\"kid\":\""
+          + kid
+          + "\",\"alg\":\"ES256\",\"use\":\"sig\"}";
+    }
+
+    /**
+     * The base64url {@code x} coordinate.
+     *
+     * @return the coordinate
+     */
+    public String x() {
+      return coordinate(((ECPublicKey) pair.getPublic()).getW().getAffineX().toByteArray());
+    }
+
+    /**
+     * The base64url {@code y} coordinate.
+     *
+     * @return the coordinate
+     */
+    public String y() {
+      return coordinate(((ECPublicKey) pair.getPublic()).getW().getAffineY().toByteArray());
+    }
+  }
+
+  /**
+   * The Appendix A report with another {@code id}, issued by the given issuer and signed with the
+   * given key (open trust, PROJ-12).
+   *
+   * @param id the payload {@code id}
+   * @param issuer the credential's {@code issuer}
+   * @param key the key that signs, named by its {@code kid}
+   * @return the JWS bytes
+   */
+  public byte[] report(String id, String issuer, IssuerKey key) {
+    String json =
+        text(resource("report.credential.json"))
+            .replace("https://validator.example/reports/2026-0042", id)
+            .replace("\"issuer\": \"" + ISSUER + "\"", "\"issuer\": \"" + issuer + "\"");
+    FitnessReportCredential credential =
+        FitnessReportCredential.read(json.getBytes(StandardCharsets.UTF_8)).value();
+    return ReportSigner.sign(credential, key.kid(), key.signer());
+  }
+
   /** A request of Appendix A pinning the given policy and reports. */
   public byte[] request(ArtifactRef policy, List<ArtifactRef> reports) {
     StringBuilder list = new StringBuilder();

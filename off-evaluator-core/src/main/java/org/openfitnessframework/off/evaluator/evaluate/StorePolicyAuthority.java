@@ -30,13 +30,20 @@ public final class StorePolicyAuthority implements PolicyAuthority {
 
   @Override
   public PolicyState state(String organisation, ArtifactRef ref) {
+    return entry(organisation, ref).state();
+  }
+
+  @Override
+  public EvaluationRecord.PolicyEntry entry(String organisation, ArtifactRef ref) {
     if (!ref.digest().algorithm().equals(Digest.SHA_256)) {
-      return PolicyState.NOT_IN_STORE;
+      return new EvaluationRecord.PolicyEntry(ref, PolicyState.NOT_IN_STORE);
     }
     Optional<PolicyVersion> version = store.versionByDigest(organisation, ref.digest().value());
     if (version.isEmpty() || !version.get().policyId().equals(ref.id())) {
-      return PolicyState.NOT_IN_STORE;
+      return new EvaluationRecord.PolicyEntry(ref, PolicyState.NOT_IN_STORE);
     }
-    return version.get().retirement() == null ? PolicyState.AUTHORIZED : PolicyState.RETIRED;
+    PolicyState state =
+        version.get().retirement() == null ? PolicyState.AUTHORIZED : PolicyState.RETIRED;
+    return new EvaluationRecord.PolicyEntry(ref, state, version.get().kind());
   }
 }

@@ -244,9 +244,7 @@ public final class EvaluationService {
     }
 
     Set<ArtifactRef> authorized = authorized(input.organisation());
-    PolicyEntry policy =
-        new PolicyEntry(
-            request.trustPolicy(), policies.state(input.organisation(), request.trustPolicy()));
+    PolicyEntry policy = policies.entry(input.organisation(), request.trustPolicy());
     ResolveResult resolution =
         resolver.resolve(
             input.organisation(),

@@ -5,6 +5,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.evaluator.definition.Support;
+import org.openfitnessframework.off.evaluator.policy.PolicyKind;
 import org.openfitnessframework.off.evaluator.resolve.ResolutionRecord;
 
 /**
@@ -111,12 +112,24 @@ public record EvaluationRecord(
    *
    * @param ref its {@code id} and digest
    * @param state its state
+   * @param kind how the version entered the organisation's store (PROJ-12, AC-15); {@code null}
+   *     when it is not a version of the organisation (not in the store, or a file)
    */
-  public record PolicyEntry(ArtifactRef ref, PolicyState state) {
+  public record PolicyEntry(ArtifactRef ref, PolicyState state, @Nullable PolicyKind kind) {
     /** Checks that nothing is missing. */
     public PolicyEntry {
       Objects.requireNonNull(ref, "ref");
       Objects.requireNonNull(state, "state");
+    }
+
+    /**
+     * An entry without a kind.
+     *
+     * @param ref its {@code id} and digest
+     * @param state its state
+     */
+    public PolicyEntry(ArtifactRef ref, PolicyState state) {
+      this(ref, state, null);
     }
   }
 

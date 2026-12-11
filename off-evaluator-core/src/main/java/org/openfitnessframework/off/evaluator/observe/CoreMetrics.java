@@ -87,4 +87,14 @@ public interface CoreMetrics {
    * @param result {@code ok}, {@code unavailable} or {@code invalid}
    */
   default void discoverySearch(String target, String result) {}
+
+  /**
+   * One open-trust build generated a policy or was refused (PROJ-12, AC-22).
+   *
+   * @param policy {@code stored}, {@code reused}, {@code refused} or, on the command line, {@code
+   *     generated}
+   * @param trusted the number of issuers trusted
+   * @param leftOut the number of issuers left out
+   */
+  default void openTrust(String policy, int trusted, int leftOut) {}
 }
