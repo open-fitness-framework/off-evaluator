@@ -155,6 +155,19 @@ final class E2eOfc {
    * @return the lower-case hex SHA-256
    */
   static String listReport(String assetId, byte[] jws, String validFrom) {
+    return listReport(assetId, jws, validFrom, E2eAppendix.ISSUER);
+  }
+
+  /**
+   * Serves the report and lists it for the asset under the given {@code issuer} (PROJ-12).
+   *
+   * @param assetId the asset it is listed for
+   * @param jws the report
+   * @param validFrom its {@code validFrom}
+   * @param issuer the {@code issuer} of the listing
+   * @return the lower-case hex SHA-256
+   */
+  static String listReport(String assetId, byte[] jws, String validFrom, String issuer) {
     String hex = put(jws);
     REPORTS
         .computeIfAbsent(assetId, k -> new CopyOnWriteArrayList<>())
@@ -164,7 +177,9 @@ final class E2eOfc {
                 + hex
                 + "\"},\"href\":\"/artifacts/sha256/"
                 + hex
-                + "\",\"issuer\":\"https://validator.example/issuer\",\"kid\":\"k\","
+                + "\",\"issuer\":\""
+                + issuer
+                + "\",\"kid\":\"k\","
                 + "\"equivocation\":false,\"validFrom\":\""
                 + validFrom
                 + "\"}");

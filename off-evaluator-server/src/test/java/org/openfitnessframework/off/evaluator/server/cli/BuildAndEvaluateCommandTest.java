@@ -2,6 +2,11 @@ package org.openfitnessframework.off.evaluator.server.cli;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.KeyUse;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -23,9 +28,12 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.openfitnessframework.off.core.jose.SoftwareSigner;
 import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.evaluator.build.RequestBuilder;
 import org.openfitnessframework.off.evaluator.fetch.HostResolver;
 import org.openfitnessframework.off.evaluator.server.Appendix;
+import org.openfitnessframework.off.evaluator.server.JsonStubs;
 import org.openfitnessframework.off.evaluator.server.StubOfc;
 import org.openfitnessframework.off.evaluator.server.config.FetchConfiguration;
 import org.openfitnessframework.off.evaluator.server.config.ResolveConfiguration;
@@ -314,6 +322,196 @@ class BuildAndEvaluateCommandTest {
     assertThat(stdout()).isEmpty();
   }
 
+  // --- PROJ-12, AC-19, AC-20: open trust ---------------------------------------------------------
+
+  private List<String> openArgs(Path input, String... more) {
+    List<String> args = new ArrayList<>(args(input, more));
+    int at = args.indexOf("--policy");
+    args.remove(at + 1);
+    args.remove(at);
+    args.add("--open-trust");
+    return args;
+  }
+
+  /** Serves a JWKS over TLS for one issuer and lists a report it signed; returns the issuer. */
+  private static String serveIssuer(JsonStubs.Stub tls, StubOfc ofc, String name) throws Exception {
+    String issuer = "https://" + JsonStubs.HOST + ":" + tls.port() + "/issuers/" + name;
+    String kid = "https://" + JsonStubs.HOST + "/issuers/" + name + "#key-1";
+    ECKey key =
+        new ECKeyGenerator(Curve.P_256)
+            .keyID(kid)
+            .algorithm(JWSAlgorithm.ES256)
+            .keyUse(KeyUse.SIGNATURE)
+            .generate();
+    tls.serve("/issuers/" + name, "{\"keys\":[" + key.toPublicJWK().toJSONString() + "]}");
+    SoftwareSigner signer = SoftwareSigner.fromPkcs8(key.toECPrivateKey().getEncoded());
+    ofc.listReport(
+        Appendix.report("https://validator.example/reports/" + name, issuer, kid, signer),
+        VALID_FROM,
+        null,
+        issuer);
+    return issuer;
+  }
+
+  @Test
+  void openTrustUsageErrorsExitTwoBeforeAnythingIsFetched() throws IOException {
+    Path input = input(pinnedProfile());
+    Path file = dir.resolve("generated.json");
+
+    // --open-trust and --policy together
+    List<String> both =
+        new ArrayList<>(args(input, "--open-trust", "--policy-out", file.toString()));
+    assertThat(run(both)).isEqualTo(2);
+    // --open-trust without --policy-out
+    assertThat(run(openArgs(input))).isEqualTo(2);
+    assertThat(err.toString()).contains("--policy-out");
+    // --policy-out without --open-trust
+    assertThat(run(args(input, "--policy-out", file.toString()))).isEqualTo(2);
+    // a path that cannot be written
+    Path nowhere = dir.resolve("missing").resolve("generated.json");
+    assertThat(run(openArgs(input, "--policy-out", nowhere.toString()))).isEqualTo(2);
+    // trust in the input belongs to the API only
+    assertThat(
+            run(
+                openArgs(
+                    input(pinnedProfile(), "\"trust\":\"open\""), "--policy-out", file.toString())))
+        .isEqualTo(2);
+    assertThat(ofc.targets).isEmpty();
+    assertThat(file).doesNotExist();
+    assertThat(stdout()).isEmpty();
+  }
+
+  @Test
+  void openTrustWritesThePolicyAndTheSavedRequestReRunsWithIt() throws Exception {
+    Path tlsDir = Files.createDirectory(dir.resolve("tls"));
+    Path caFile = tlsDir.resolve("ca.pem");
+    try (JsonStubs.Stub tls = new JsonStubs.Stub(JsonStubs.httpsServer(caFile))) {
+      env.put(FetchConfiguration.ALLOWED_HOSTS, "ofc.test," + JsonStubs.HOST);
+      env.put(FetchConfiguration.CA_FILE, caFile.toString());
+      String issuer = serveIssuer(tls, ofc, "cli");
+      Path file = Files.writeString(dir.resolve("generated.json"), "old content");
+
+      int code =
+          run(
+              openArgs(
+                  input(pinnedProfile()),
+                  "--policy-out",
+                  file.toString(),
+                  "--json",
+                  "--decided-at",
+                  "2026-11-28T12:00:05Z"));
+
+      assertThat(code).as(err.toString()).isZero();
+      JsonNode answer = JSON.readTree(out.toByteArray());
+      JsonNode decision = answer.path("decision");
+      assertThat(decision.path("result").asString()).isEqualTo("FIT");
+      assertThat(decision.path("limitations").get(0).asString())
+          .endsWith(RequestBuilder.OPEN_TRUST_SENTENCE);
+      JsonNode pinned = answer.path("request").path("trustPolicy");
+      assertThat(pinned.path("id").asString()).isEqualTo("urn:ova:open-trust");
+      // AC-20: the file holds exactly the pinned bytes, replacing what was there
+      byte[] written = Files.readAllBytes(file);
+      assertThat(Appendix.sha(written).value())
+          .isEqualTo(pinned.path("digest").path("value").asString());
+      JsonNode openTrust = answer.path("record").path("openTrust");
+      assertThat(openTrust.path("policy").asString()).isEqualTo("generated");
+      assertThat(openTrust.path("issuers").get(0).path("issuer").asString()).isEqualTo(issuer);
+      assertThat(openTrust.path("issuers").get(0).path("keys").asInt()).isEqualTo(1);
+      assertThat(answer.path("record").path("trustPolicy").has("kind")).isFalse();
+      assertThat(err.toString()).isEmpty();
+
+      // AC-20: ova evaluate --request <saved request> --policy <file>
+      Path request =
+          Files.write(dir.resolve("request.json"), JSON.writeValueAsBytes(answer.path("request")));
+      String reportHex = ofc.reports.getFirst().digest();
+      Path report = dir.resolve("report.jws");
+      Files.write(report, ofc.artifact(reportHex));
+      Path profile = Files.write(dir.resolve("profile.json"), appendix.profile);
+      ByteArrayOutputStream again = new ByteArrayOutputStream();
+      Map<String, String> offline =
+          Map.of(
+              "OVA_DEFINITIONS_DIR", definitions.toString(),
+              "OVA_EVALUATOR_ID", "https://ova.test/ova",
+              "OVA_VERSION", "9.9.9");
+      CommandLine evaluate =
+          new CommandLine(
+              new EvaluateCommand(offline, Clock.fixed(NOW, ZoneOffset.UTC), () -> UUID_1, again));
+      StringWriter evaluateErr = new StringWriter();
+      evaluate.setErr(new PrintWriter(evaluateErr, true));
+      int rerun =
+          evaluate.execute(
+              "--json",
+              "--request",
+              request.toString(),
+              "--policy",
+              file.toString(),
+              "--file",
+              report.toString(),
+              "--file",
+              profile.toString(),
+              "--decided-at",
+              "2026-11-28T12:00:05Z");
+      assertThat(rerun).as(evaluateErr.toString()).isZero();
+      JsonNode second = JSON.readTree(again.toByteArray()).path("decision");
+      assertThat(second.path("result").asString()).isEqualTo("FIT");
+      List<String> built = new ArrayList<>();
+      decision.path("limitations").forEach(l -> built.add(l.asString()));
+      List<String> offlineLimits = new ArrayList<>();
+      second.path("limitations").forEach(l -> offlineLimits.add(l.asString()));
+      assertThat(offlineLimits.subList(1, offlineLimits.size()))
+          .isEqualTo(built.subList(1, built.size()));
+    }
+  }
+
+  @Test
+  void openTrustWithoutAnIssuerLeftExitsOneWithEveryIssuerAndItsCode() throws Exception {
+    Path tlsDir = Files.createDirectory(dir.resolve("tls"));
+    Path caFile = tlsDir.resolve("ca.pem");
+    try (JsonStubs.Stub tls = new JsonStubs.Stub(JsonStubs.httpsServer(caFile))) {
+      env.put(FetchConfiguration.ALLOWED_HOSTS, "ofc.test," + JsonStubs.HOST);
+      env.put(FetchConfiguration.CA_FILE, caFile.toString());
+      String issuer = serveIssuer(tls, ofc, "gone");
+      tls.serve("/issuers/gone", "{\"keys\":[]}");
+      Path file = dir.resolve("generated.json");
+
+      int code = run(openArgs(input(pinnedProfile()), "--policy-out", file.toString()));
+
+      assertThat(code).isEqualTo(1);
+      assertThat(err.toString())
+          .contains("OPEN_TRUST_NO_ISSUER")
+          .contains(issuer)
+          .contains("NO_USABLE_KEY");
+      assertThat(file).doesNotExist();
+      assertThat(stdout()).isEmpty();
+    }
+  }
+
+  @Test
+  void openTrustTextSummaryNamesTheIssuersAndTheFile() throws Exception {
+    Path tlsDir = Files.createDirectory(dir.resolve("tls"));
+    Path caFile = tlsDir.resolve("ca.pem");
+    try (JsonStubs.Stub tls = new JsonStubs.Stub(JsonStubs.httpsServer(caFile))) {
+      env.put(FetchConfiguration.ALLOWED_HOSTS, "ofc.test," + JsonStubs.HOST);
+      env.put(FetchConfiguration.CA_FILE, caFile.toString());
+      serveIssuer(tls, ofc, "text");
+      Path file = dir.resolve("generated.json");
+
+      int code =
+          run(
+              openArgs(
+                  input(pinnedProfile()),
+                  "--policy-out",
+                  file.toString(),
+                  "--decided-at",
+                  "2026-11-28T12:00:05Z"));
+
+      assertThat(code).as(err.toString()).isZero();
+      assertThat(stdout())
+          .contains("Open trust: 1 of 1 issuers trusted, 0 keys left out; policy written to");
+      assertThat(file).exists();
+    }
+  }
+
   // --- AC-32: help -------------------------------------------------------------------------------
 
   @Test
@@ -325,6 +523,8 @@ class BuildAndEvaluateCommandTest {
     assertThat(help.toString())
         .contains("--input=<file>")
         .contains("--policy=<file>")
+        .contains("--open-trust")
+        .contains("--policy-out=<file>")
         .contains("--ofc=<url>")
         .contains("--definitions=<dir>")
         .contains("--decided-at=<time>")

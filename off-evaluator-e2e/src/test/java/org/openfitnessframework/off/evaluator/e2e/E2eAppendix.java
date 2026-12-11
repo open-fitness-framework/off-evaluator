@@ -74,19 +74,32 @@ final class E2eAppendix {
    * @return the JWS bytes
    */
   byte[] report(String id, String value, SoftwareSigner signer, String evidence) {
+    return report(id, value, signer, evidence, signer == this.signer ? ISSUER : STRANGER, KID);
+  }
+
+  /**
+   * The Appendix A report under another issuer, signed with the given key id (PROJ-12).
+   *
+   * @param id the payload {@code id}
+   * @param signer who signs it
+   * @param evidence more evidence entries, each starting with a comma, or empty
+   * @param issuer the payload {@code issuer}
+   * @param kid the key id in the header
+   * @return the JWS bytes
+   */
+  byte[] report(
+      String id, String value, SoftwareSigner signer, String evidence, String issuer, String kid) {
     String json =
         credential
             .replace(REPORT_ID, id)
             .replace("\"value\": \"0.987\"", "\"value\": \"" + value + "\"")
             .replace(
                 "\"role\": \"log\"\n        }\n      ]",
-                "\"role\": \"log\"\n        }" + evidence + "\n      ]");
-    if (signer != this.signer) {
-      json = json.replace("\"issuer\": \"" + ISSUER + "\"", "\"issuer\": \"" + STRANGER + "\"");
-    }
+                "\"role\": \"log\"\n        }" + evidence + "\n      ]")
+            .replace("\"issuer\": \"" + ISSUER + "\"", "\"issuer\": \"" + issuer + "\"");
     FitnessReportCredential parsed =
         FitnessReportCredential.read(json.getBytes(StandardCharsets.UTF_8)).value();
-    return ReportSigner.sign(parsed, KID, signer);
+    return ReportSigner.sign(parsed, kid, signer);
   }
 
   /**
@@ -94,6 +107,11 @@ final class E2eAppendix {
    * file of the assessment run), signed by the given signer.
    */
   byte[] largeReport(String id, int bytes, SoftwareSigner signer) {
+    return largeReport(id, bytes, signer, signer == this.signer ? ISSUER : STRANGER, KID);
+  }
+
+  /** A report of about {@code bytes} bytes under the given issuer and key id (PROJ-12). */
+  byte[] largeReport(String id, int bytes, SoftwareSigner signer, String issuer, String kid) {
     StringBuilder evidence = new StringBuilder(bytes);
     // the JWS payload is base64url: 3 bytes become 4
     int target = bytes / 4 * 3 - credential.length();
@@ -111,7 +129,7 @@ final class E2eAppendix {
           .append(file)
           .append("\",\"mediaType\":\"application/json\",\"role\":\"log\"}");
     }
-    return report(id, "0.987", signer, evidence.toString());
+    return report(id, "0.987", signer, evidence.toString(), issuer, kid);
   }
 
   /** An Appendix A request pinning the given policy, profile and reports. */
