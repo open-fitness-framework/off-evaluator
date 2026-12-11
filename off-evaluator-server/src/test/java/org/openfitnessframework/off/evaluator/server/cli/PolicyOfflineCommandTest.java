@@ -428,7 +428,7 @@ class PolicyOfflineCommandTest {
     assertThat(line.execute("--help")).isZero();
     assertThat(help.toString())
         .contains("policy")
-        .contains("3   ova policy draft and publish: the OVA could not be reached.");
+        .contains("3   A service (the OVA or the OFC) could not be reached.");
   }
 
   @Test

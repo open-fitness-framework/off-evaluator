@@ -23,16 +23,18 @@ import picocli.CommandLine.Command;
       ServeCommand.class,
       MigrateCommand.class,
       EvaluateCommand.class,
+      BuildAndEvaluateCommand.class,
       PolicyCommand.class,
       PseudonymiseCommand.class
     },
     exitCodeListHeading = "%nExit codes:%n",
     exitCodeList = {
       "0:Success.",
-      "1:The command failed (e.g. a migration failed).",
+      "1:The command failed (e.g. a migration failed), or ova build-and-evaluate refused the"
+          + " build.",
       "2:Invalid usage or configuration.",
-      "3:ova policy draft and publish: the OVA could not be reached.",
-      "4:ova evaluate --fail-unless-fit: the result is not FIT."
+      "3:A service (the OVA or the OFC) could not be reached.",
+      "4:ova evaluate and ova build-and-evaluate --fail-unless-fit: the result is not FIT."
     })
 public final class Ova implements Runnable {
 
@@ -123,6 +125,11 @@ public final class Ova implements Runnable {
             if (type == EvaluateCommand.class) {
               return type.cast(
                   new EvaluateCommand(environment, Clock.systemUTC(), UUID::randomUUID, stdout));
+            }
+            if (type == BuildAndEvaluateCommand.class) {
+              return type.cast(
+                  new BuildAndEvaluateCommand(
+                      environment, Clock.systemUTC(), UUID::randomUUID, stdout));
             }
             if (type == PolicyValidateCommand.class) {
               return type.cast(new PolicyValidateCommand(environment, stdout));

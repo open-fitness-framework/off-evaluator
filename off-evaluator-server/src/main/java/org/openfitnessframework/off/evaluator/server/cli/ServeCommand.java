@@ -15,6 +15,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.model.Evaluator;
+import org.openfitnessframework.off.evaluator.build.BuildPolicies;
+import org.openfitnessframework.off.evaluator.build.OfcDiscovery;
+import org.openfitnessframework.off.evaluator.build.RequestBuilder;
 import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
 import org.openfitnessframework.off.evaluator.definition.SupportedSet;
 import org.openfitnessframework.off.evaluator.evaluate.ByteBudget;
@@ -46,6 +49,7 @@ import org.openfitnessframework.off.evaluator.server.health.GatewayJwksComponent
 import org.openfitnessframework.off.evaluator.server.health.HealthChecks;
 import org.openfitnessframework.off.evaluator.server.health.HealthComponent;
 import org.openfitnessframework.off.evaluator.server.health.OfcComponent;
+import org.openfitnessframework.off.evaluator.server.http.BuildApi;
 import org.openfitnessframework.off.evaluator.server.http.DatabaseReadiness;
 import org.openfitnessframework.off.evaluator.server.http.DraftApi;
 import org.openfitnessframework.off.evaluator.server.http.EvaluationApi;
@@ -195,6 +199,27 @@ final class ServeCommand implements Callable<Integer> {
         new ByteBudget(evaluationSettings.memoryBytes(), ByteBudget.DEFAULT_MAX_WAIT, metrics);
     EvaluationApi evaluationApi =
         new EvaluationApi(evaluations, budget, evaluationSettings.maxBodyBytes(), metrics);
+    FetchLocation ofcBase = resolverSettings.ofc();
+    BuildApi buildApi =
+        new BuildApi(
+            new RequestBuilder(
+                evaluations,
+                Objects.requireNonNull(resolver),
+                BuildPolicies.store(store),
+                ofcBase == null
+                    ? null
+                    : new OfcDiscovery(
+                        ofcBase,
+                        fetchRules,
+                        HostResolver.SYSTEM,
+                        resolverSettings.fetchTimeout(),
+                        clock,
+                        metrics),
+                clock),
+            budget,
+            clock,
+            uuids,
+            metrics);
     SupportedSet definitions = evaluationSettings.definitions();
     Resolver started = Objects.requireNonNull(resolver);
     metrics.budget(budget::used, budget.capacity());
@@ -245,7 +270,8 @@ final class ServeCommand implements Callable<Integer> {
                               resolverSettings.ofc(),
                               definitions,
                               metrics),
-                          metrics)),
+                          metrics),
+                      buildApi),
                   new RequestObservation(UUID::randomUUID, metrics))
               .start();
     } catch (RuntimeException e) {

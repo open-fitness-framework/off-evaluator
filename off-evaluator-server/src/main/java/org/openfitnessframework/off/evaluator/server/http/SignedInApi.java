@@ -69,6 +69,7 @@ public final class SignedInApi {
   private final Responses responses;
   private final @Nullable EvaluationApi evaluation;
   private final @Nullable DraftApi drafts;
+  private final @Nullable BuildApi builds;
   private volatile @Nullable OvaMetrics metrics;
 
   /**
@@ -118,6 +119,28 @@ public final class SignedInApi {
       ProblemCatalogue catalogue,
       @Nullable EvaluationApi evaluation,
       @Nullable DraftApi drafts) {
+    this(verifier, store, catalogue, evaluation, drafts, null);
+  }
+
+  /**
+   * Creates the API with request building.
+   *
+   * @param verifier checks gateway tokens; {@code null} without a configured gateway, then every
+   *     signed-in endpoint answers {@code 503 GATEWAY_NOT_CONFIGURED}
+   * @param store the policy store; may be {@code null} only without a verifier
+   * @param catalogue the problem catalogue
+   * @param evaluation the evaluation endpoints (PROJ-7)
+   * @param drafts the policy drafts (PROJ-8)
+   * @param builds request building (PROJ-11); without it {@code POST /v1/evaluations:build} answers
+   *     {@code 500} after sign-in
+   */
+  public SignedInApi(
+      @Nullable TokenVerifier verifier,
+      @Nullable PolicyStore store,
+      ProblemCatalogue catalogue,
+      @Nullable EvaluationApi evaluation,
+      @Nullable DraftApi drafts,
+      @Nullable BuildApi builds) {
     if (verifier != null && store == null) {
       throw new IllegalArgumentException("a configured gateway needs the policy store");
     }
@@ -126,6 +149,7 @@ public final class SignedInApi {
     this.responses = new Responses(Objects.requireNonNull(catalogue, "catalogue"));
     this.evaluation = evaluation;
     this.drafts = drafts;
+    this.builds = builds;
   }
 
   /** A handler for a request with a valid token. */
@@ -173,6 +197,25 @@ public final class SignedInApi {
             LOG.atInfo().setMessage("evaluation.refused").addKeyValue("code", problem).log();
           }
         });
+    Handler build = evaluating(this::build);
+    routes.post(
+        "/v1/evaluations:build",
+        ctx -> {
+          build.handle(ctx);
+          String problem = ctx.attribute(Responses.PROBLEM_ATTRIBUTE);
+          if (problem != null) {
+            LOG.atInfo().setMessage("build.refused").addKeyValue("code", problem).log();
+          }
+        });
+  }
+
+  private void build(Context ctx, Caller caller) throws InterruptedException {
+    BuildApi api = builds;
+    if (api == null) {
+      responses.problem(ctx, ProblemCode.INTERNAL_ERROR);
+      return;
+    }
+    api.build(ctx, caller, responses);
   }
 
   private void evaluate(Context ctx, Caller caller) throws InterruptedException {

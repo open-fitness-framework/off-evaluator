@@ -36,10 +36,10 @@
     },
     "evaluation.decided": {
       "levels": ["INFO"],
-      "description": "An evaluation ended with a decision.",
+      "description": "An evaluation ended with a decision: of a supplied request (POST /v1/evaluations) or of a built one (POST /v1/evaluations:build).",
       "fields": {
         "id": "string: the decision's id",
-        "kind": "string: supplied",
+        "kind": "string: supplied or built",
         "evaluationStatus": "string",
         "result": "string|null",
         "errors": "array: the decision's distinct error codes",
@@ -63,6 +63,13 @@
         "code": "string: the problem code"
       }
     },
+    "build.refused": {
+      "levels": ["INFO"],
+      "description": "POST /v1/evaluations:build was answered with a problem before or instead of a decision (PROJ-11).",
+      "fields": {
+        "code": "string: the problem code"
+      }
+    },
     "artifact.fetch": {
       "levels": ["DEBUG", "WARN"],
       "description": "One fetch of an artifact: DEBUG when it got the artifact or a not-found answer (404, 410), WARN for every other failure.",
@@ -73,6 +80,28 @@
         "path": "string: never a query string",
         "answer": "string: resolved, not-found, deleted, other-bytes, too-large or unavailable",
         "cause": "string: why it was unavailable, e.g. timeout or status 503",
+        "durationMs": "integer"
+      }
+    },
+    "discovery.searched": {
+      "levels": ["INFO"],
+      "description": "A build read every report page the OFC listed for the asset (PROJ-11). No ids, asset ids or URLs.",
+      "fields": {
+        "pages": "integer: report pages read",
+        "listed": "integer: reports listed",
+        "pinned": "integer: reports pinned",
+        "notYetValid": "integer: reports left out because their validFrom is after evaluatedAt",
+        "stopped": "boolean: whether the search stopped after more than 10,000 reports",
+        "durationMs": "integer"
+      }
+    },
+    "discovery.failed": {
+      "levels": ["WARN"],
+      "description": "A build's search at the OFC failed on a page or ran out of time; the build was answered 503 OFC_UNAVAILABLE (PROJ-11). No ids, asset ids or URLs.",
+      "fields": {
+        "target": "string: profiles or reports",
+        "cause": "string: e.g. status 503, timeout, connection, refused, redirect, too-large, invalid-page or deadline",
+        "pages": "integer: pages asked",
         "durationMs": "integer"
       }
     },

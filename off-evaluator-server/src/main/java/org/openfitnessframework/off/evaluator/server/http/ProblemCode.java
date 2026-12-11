@@ -18,7 +18,7 @@ public enum ProblemCode {
   GATEWAY_JWKS_UNAVAILABLE,
   /** 403: the token lacks the role. */
   ROLE_MISSING,
-  /** 404: the organisation has no such version. */
+  /** 404: the organisation has no such version; 422 in a build (PROJ-11). */
   POLICY_NOT_FOUND,
   /** 400: {@code limit} outside 1 to 1000. */
   INVALID_LIMIT,
@@ -59,7 +59,19 @@ public enum ProblemCode {
   /** 503: the policy store cannot be reached. */
   STORE_UNAVAILABLE,
   /** 500: an unexpected error. */
-  INTERNAL_ERROR;
+  INTERNAL_ERROR,
+  /** 422: a build body, its profile or the request built from them is not valid (PROJ-11). */
+  BUILD_INVALID,
+  /** 503: no OFC is configured, so a build cannot discover reports (PROJ-11). */
+  OFC_NOT_CONFIGURED,
+  /** 503: the OFC could not be searched completely (PROJ-11). */
+  OFC_UNAVAILABLE,
+  /** 422: the named trust policy version is retired (PROJ-11). */
+  POLICY_RETIRED,
+  /** 422: no source holds the profile, or no profile serves the purpose (PROJ-11). */
+  PROFILE_NOT_FOUND,
+  /** 422: several profile versions serve the purpose (PROJ-11). */
+  PROFILE_AMBIGUOUS;
 
   /**
    * Returns the code in kebab case, the last segment of the problem type.

@@ -156,6 +156,42 @@
       "status": 500,
       "title": "Internal error",
       "detail": "The OVA could not complete the call. Try again; if it keeps failing, tell the operator."
+    },
+    {
+      "code": "BUILD_INVALID",
+      "status": 422,
+      "title": "Build request invalid",
+      "detail": "The build body, the profile or the request built from them is not valid. Correct every issue listed in violations, each with its JSON pointer and code, and send the build again."
+    },
+    {
+      "code": "OFC_NOT_CONFIGURED",
+      "status": 503,
+      "title": "No OFF Catalogue configured",
+      "detail": "This OVA has no OFF Catalogue configured, so it cannot discover reports. Ask the operator to set OVA_OFC_BASE_URL, or evaluate a request you built yourself with POST /v1/evaluations."
+    },
+    {
+      "code": "OFC_UNAVAILABLE",
+      "status": 503,
+      "title": "OFF Catalogue unavailable",
+      "detail": "The OFF Catalogue could not be searched completely, so no request was built and nothing was evaluated. Try again after the time in Retry-After."
+    },
+    {
+      "code": "POLICY_RETIRED",
+      "status": 422,
+      "title": "Policy version retired",
+      "detail": "The trust policy version you named is retired and cannot be pinned. Name the policy by its id alone to use its newest version that is not retired, or name another version."
+    },
+    {
+      "code": "PROFILE_NOT_FOUND",
+      "status": 422,
+      "title": "Profile not found",
+      "detail": "No source holds the profile, or the OFF Catalogue lists no profile for this purpose. Check the profile id and digest or the purpose."
+    },
+    {
+      "code": "PROFILE_AMBIGUOUS",
+      "status": 422,
+      "title": "Several profiles serve this purpose",
+      "detail": "More than one profile version serves this purpose, and the OVA does not choose one. Pick one of the versions listed in versions and send its id and digest as profile."
     }
   ]
 }
