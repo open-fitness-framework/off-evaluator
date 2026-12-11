@@ -25,7 +25,16 @@ import org.openfitnessframework.off.core.canon.Digests;
 final class StubOfc implements AutoCloseable {
 
   /** A listed report. */
-  record Item(String digest, String href, String validFrom, @Nullable String withdrawnAt) {}
+  record Item(
+      String digest,
+      String href,
+      String validFrom,
+      @Nullable String withdrawnAt,
+      @Nullable String issuer) {
+    Item(String digest, String href, String validFrom, @Nullable String withdrawnAt) {
+      this(digest, href, validFrom, withdrawnAt, "https://validator.example/issuer");
+    }
+  }
 
   /** A listed profile. */
   record Profile(String id, String version, String digest) {}
@@ -74,6 +83,14 @@ final class StubOfc implements AutoCloseable {
   String listReport(byte[] bytes, String validFrom, @Nullable String withdrawnAt) {
     String hex = put(bytes);
     reports.add(new Item(hex, "/artifacts/sha256/" + hex, validFrom, withdrawnAt));
+    return hex;
+  }
+
+  /** Lists a report with the issuer the OFC lists for it; {@code null} lists none (PROJ-12). */
+  String listReport(byte[] bytes, String validFrom, @Nullable String issuer, boolean withIssuer) {
+    String hex = put(bytes);
+    reports.add(
+        new Item(hex, "/artifacts/sha256/" + hex, validFrom, null, withIssuer ? issuer : null));
     return hex;
   }
 
@@ -142,8 +159,9 @@ final class StubOfc implements AutoCloseable {
               + item.digest()
               + "\"},\"href\":\""
               + item.href()
-              + "\",\"issuer\":\"https://validator.example/issuer\",\"kid\":\"k\","
-              + "\"equivocation\":false,\"validFrom\":\""
+              + "\""
+              + (item.issuer() == null ? "" : ",\"issuer\":\"" + item.issuer() + "\"")
+              + ",\"kid\":\"k\",\"equivocation\":false,\"validFrom\":\""
               + item.validFrom()
               + "\""
               + (item.withdrawnAt() == null

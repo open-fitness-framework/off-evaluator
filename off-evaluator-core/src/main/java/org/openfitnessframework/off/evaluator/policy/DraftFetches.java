@@ -37,6 +37,12 @@ final class DraftFetches implements AutoCloseable {
   /** Log source of a directory fetch. */
   static final String DIRECTORY = "ofc-directory";
 
+  /** The event of a draft's fetch. */
+  static final String DRAFT_EVENT = "draft.fetch";
+
+  /** The event of an open-trust key fetch (PROJ-12). */
+  static final String OPEN_TRUST_EVENT = "open-trust.fetch";
+
   private static final Logger LOG = LoggerFactory.getLogger(DraftFetches.class);
   private static final FetchResult TIMEOUT = new FetchResult.Failed(FetchFailure.TIMEOUT);
 
@@ -44,6 +50,7 @@ final class DraftFetches implements AutoCloseable {
   private final long deadline;
   private final @Nullable String requestId;
   private final CoreMetrics metrics;
+  private final String eventName;
   private final Semaphore permits = new Semaphore(PARALLEL, true);
   private final Map<FetchLocation, Pending> pending = new LinkedHashMap<>();
 
@@ -75,10 +82,29 @@ final class DraftFetches implements AutoCloseable {
    * @param metrics receives each fetch's source and result
    */
   DraftFetches(Fetcher fetcher, long deadline, @Nullable String requestId, CoreMetrics metrics) {
+    this(fetcher, deadline, requestId, metrics, DRAFT_EVENT);
+  }
+
+  /**
+   * Creates the fetches of one call that log each fetch as the given event.
+   *
+   * @param fetcher the one fetcher with the draft limits
+   * @param deadline the call's deadline, in {@link System#nanoTime()}
+   * @param requestId the request id of the call, {@code null} for none
+   * @param metrics receives each fetch's source and result
+   * @param event {@link #DRAFT_EVENT} or {@link #OPEN_TRUST_EVENT}
+   */
+  DraftFetches(
+      Fetcher fetcher,
+      long deadline,
+      @Nullable String requestId,
+      CoreMetrics metrics,
+      String event) {
     this.fetcher = fetcher;
     this.deadline = deadline;
     this.requestId = requestId;
     this.metrics = metrics;
+    this.eventName = event;
   }
 
   /**
@@ -191,7 +217,7 @@ final class DraftFetches implements AutoCloseable {
       metrics.draftFetch(source, outcome);
       var event =
           LOG.atInfo()
-              .setMessage("draft.fetch")
+              .setMessage(eventName)
               .addKeyValue("source", source)
               .addKeyValue("scheme", location.scheme())
               .addKeyValue("host", location.host())

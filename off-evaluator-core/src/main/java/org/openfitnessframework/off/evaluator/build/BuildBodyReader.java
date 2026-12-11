@@ -59,7 +59,10 @@ public final class BuildBodyReader {
   public static final String INVALID_VALUE = "INVALID_VALUE";
 
   private static final Set<String> MEMBERS =
-      Set.of("subject", "profile", "purpose", "trustPolicy", "scope", "evaluatedAt", "id");
+      Set.of("subject", "profile", "purpose", "trustPolicy", "trust", "scope", "evaluatedAt", "id");
+
+  /** The one value of {@code trust} (PROJ-12, AC-1). */
+  public static final String OPEN = "open";
 
   private BuildBodyReader() {}
 
@@ -106,8 +109,8 @@ public final class BuildBodyReader {
    * Reads a build body.
    *
    * @param bytes the body
-   * @param withTrustPolicy whether {@code trustPolicy} is a required member (the API) or no member
-   *     at all (the command line)
+   * @param withTrustPolicy whether exactly one of {@code trustPolicy} and {@code trust} is required
+   *     (the API) or neither is a member at all (the command line)
    * @param clock for the default {@code evaluatedAt}
    * @param uuids for the default {@code id}
    * @return the body, its issues, or that it is not a JSON object
@@ -121,7 +124,8 @@ public final class BuildBodyReader {
     JsonObject body = parsed.get();
     List<BuildViolation> violations = new ArrayList<>();
     for (String name : body.members().keySet()) {
-      if (!MEMBERS.contains(name) || (!withTrustPolicy && name.equals("trustPolicy"))) {
+      if (!MEMBERS.contains(name)
+          || (!withTrustPolicy && (name.equals("trustPolicy") || name.equals("trust")))) {
         violations.add(new BuildViolation("/" + escape(name), UNKNOWN_MEMBER));
       }
     }
@@ -179,8 +183,24 @@ public final class BuildBodyReader {
     }
 
     PolicyName policy = null;
+    boolean openTrust = false;
     if (withTrustPolicy) {
-      policy = policy(body.get("trustPolicy").orElse(null), violations);
+      JsonValue trust = body.get("trust").orElse(null);
+      JsonValue named = body.get("trustPolicy").orElse(null);
+      if (trust != null && named != null) {
+        // PROJ-12 AC-1: exactly one of them
+        violations.add(new BuildViolation("/trust", CONFLICTING_MEMBER));
+      } else if (trust != null) {
+        if (!(trust instanceof JsonString value)) {
+          violations.add(new BuildViolation("/trust", WRONG_JSON_TYPE));
+        } else if (!value.value().equals(OPEN)) {
+          violations.add(new BuildViolation("/trust", INVALID_VALUE));
+        } else {
+          openTrust = true;
+        }
+      } else {
+        policy = policy(named, violations);
+      }
     }
 
     JsonObject scope = scope(body.get("scope").orElse(null), violations);
@@ -209,7 +229,8 @@ public final class BuildBodyReader {
       return new Read.Invalid(violations);
     }
     return new Read.Valid(
-        new BuildBody(subject, assetId, profile, purpose, policy, scope, evaluatedAt, id));
+        new BuildBody(
+            subject, assetId, profile, purpose, policy, openTrust, scope, evaluatedAt, id));
   }
 
   private static @Nullable PolicyName policy(

@@ -26,4 +26,16 @@ public interface PolicyAuthority {
    * @return authorized, retired or not in the store
    */
   PolicyState state(String organisation, ArtifactRef ref);
+
+  /**
+   * The pinned policy with its state and, for a version of the organisation, its kind (PROJ-12,
+   * AC-15).
+   *
+   * @param organisation the organisation
+   * @param ref the pinned policy
+   * @return the record's entry
+   */
+  default EvaluationRecord.PolicyEntry entry(String organisation, ArtifactRef ref) {
+    return new EvaluationRecord.PolicyEntry(ref, state(organisation, ref));
+  }
 }

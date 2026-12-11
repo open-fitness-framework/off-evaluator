@@ -78,6 +78,33 @@ class BuildBodyReaderTest {
   }
 
   @Test
+  void openTrustTakesThePlaceOfTheTrustPolicy() {
+    String purpose = ",\"purpose\":\"https://p.example/x\"";
+    BuildBodyReader.Read read = read("{" + SUBJECT + purpose + ",\"trust\":\"open\"}", true);
+
+    // PROJ-12, AC-1
+    BuildBody body = ((BuildBodyReader.Read.Valid) read).body();
+    assertThat(body.openTrust()).isTrue();
+    assertThat(body.trustPolicy()).isNull();
+    assertThat(issues("{" + SUBJECT + purpose + ",\"trust\":\"open\"," + POLICY + "}"))
+        .containsExactly("/trust CONFLICTING_MEMBER");
+    assertThat(issues("{" + SUBJECT + purpose + "}"))
+        .containsExactly("/trustPolicy MISSING_MEMBER");
+    assertThat(issues("{" + SUBJECT + purpose + ",\"trust\":\"closed\"}"))
+        .containsExactly("/trust INVALID_VALUE");
+    assertThat(issues("{" + SUBJECT + purpose + ",\"trust\":true}"))
+        .containsExactly("/trust WRONG_JSON_TYPE");
+    // the command line reads neither; --open-trust is an option there
+    BuildBodyReader.Read cli = read("{" + SUBJECT + purpose + ",\"trust\":\"open\"}", false);
+    assertThat(((BuildBodyReader.Read.Invalid) cli).violations())
+        .containsExactly(new BuildViolation("/trust", "UNKNOWN_MEMBER"));
+    BuildBody plain =
+        ((BuildBodyReader.Read.Valid) read("{" + SUBJECT + purpose + "}", false)).body();
+    assertThat(plain.openTrust()).isFalse();
+    assertThat(plain.withOpenTrust().openTrust()).isTrue();
+  }
+
+  @Test
   void notAnObject() {
     assertThat(read("[1]", true)).isInstanceOf(BuildBodyReader.Read.NotAnObject.class);
     assertThat(read("{", true)).isInstanceOf(BuildBodyReader.Read.NotAnObject.class);

@@ -11,14 +11,14 @@ import org.openfitnessframework.off.evaluator.db.DatabaseMigrator;
 import org.openfitnessframework.off.evaluator.db.DatabaseSettings;
 
 /** Fresh, migrated databases on an embedded PostgreSQL. */
-final class TestStore {
+public final class TestStore {
 
   private static final AtomicInteger COUNTER = new AtomicInteger();
 
   private TestStore() {}
 
   /** Creates a new database and applies the shipped migrations, as {@code ova migrate} does. */
-  static DataSource freshDatabase(EmbeddedPostgres postgres) {
+  public static DataSource freshDatabase(EmbeddedPostgres postgres) {
     String name = "store_" + COUNTER.incrementAndGet();
     execute(postgres.getPostgresDatabase(), "CREATE DATABASE " + name);
     new DatabaseMigrator()
@@ -26,7 +26,7 @@ final class TestStore {
     return postgres.getDatabase("postgres", name);
   }
 
-  static void execute(DataSource dataSource, String sql) {
+  public static void execute(DataSource dataSource, String sql) {
     try (Connection c = dataSource.getConnection();
         Statement s = c.createStatement()) {
       s.execute(sql);
@@ -35,7 +35,7 @@ final class TestStore {
     }
   }
 
-  static long count(DataSource dataSource, String sql) {
+  public static long count(DataSource dataSource, String sql) {
     try (Connection c = dataSource.getConnection();
         Statement s = c.createStatement();
         ResultSet rs = s.executeQuery(sql)) {

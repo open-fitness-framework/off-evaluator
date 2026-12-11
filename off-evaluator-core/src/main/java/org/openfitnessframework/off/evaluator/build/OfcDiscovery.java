@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
@@ -162,6 +163,8 @@ public final class OfcDiscovery {
    * @param notYetValid items left out because their {@code validFrom} is after {@code evaluatedAt}
    * @param withdrawnPinned pinned reports the OFC lists as withdrawn
    * @param stopped whether the search stopped after more than 10,000 reports
+   * @param issuers the distinct issuers the OFC listed for the pinned reports, sorted; empty unless
+   *     asked for (PROJ-12, AC-2)
    */
   public record Reports(
       List<ArtifactRef> pinned,
@@ -170,11 +173,13 @@ public final class OfcDiscovery {
       int listed,
       int notYetValid,
       int withdrawnPinned,
-      boolean stopped) {
-    /** Copies the list. */
+      boolean stopped,
+      List<String> issuers) {
+    /** Copies the lists. */
     public Reports {
       pinned = List.copyOf(pinned);
       Objects.requireNonNull(searchedAt, "searchedAt");
+      issuers = List.copyOf(issuers);
     }
   }
 
@@ -237,10 +242,36 @@ public final class OfcDiscovery {
       @Nullable String requestId,
       Instant deadline)
       throws InterruptedException {
+    return reports(assetId, evaluatedAt, false, allowance, requestId, deadline);
+  }
+
+  /**
+   * Lists every report the OFC holds for an asset as {@link #reports(String, Instant, Allowance,
+   * String, Instant)} does, and with {@code issuers} also the issuers the OFC lists for the pinned
+   * reports (PROJ-12, AC-2); a pinned report listed without one then makes its page invalid.
+   *
+   * @param assetId the subject's {@code assetId}
+   * @param evaluatedAt the request's {@code evaluatedAt}
+   * @param issuers whether the issuers are needed (open trust)
+   * @param allowance holds each page's bytes while it is read
+   * @param requestId sent as {@code X-Request-Id}, {@code null} for none
+   * @param deadline the build's deadline
+   * @return the reports to pin with the counts, or why not
+   * @throws InterruptedException if interrupted while waiting for the allowance
+   */
+  public Search<Reports> reports(
+      String assetId,
+      Instant evaluatedAt,
+      boolean issuers,
+      Allowance allowance,
+      @Nullable String requestId,
+      Instant deadline)
+      throws InterruptedException {
     Instant searchedAt = clock.instant().truncatedTo(ChronoUnit.SECONDS);
     long start = System.nanoTime();
     Map<String, String> pinned = new LinkedHashMap<>();
     Set<String> withdrawn = new HashSet<>();
+    Set<String> listedIssuers = new TreeSet<>();
     int[] counts = new int[2]; // listed, notYetValid
     Paged paged =
         pages(
@@ -255,6 +286,13 @@ public final class OfcDiscovery {
               if (report.validFrom().isAfter(evaluatedAt)) {
                 counts[1]++;
                 return Step.NEXT;
+              }
+              if (issuers) {
+                String issuer = string(item, "issuer");
+                if (issuer == null) {
+                  return Step.INVALID;
+                }
+                listedIssuers.add(issuer);
               }
               pinned.merge(report.digest(), report.id(), (a, b) -> a.compareTo(b) <= 0 ? a : b);
               if (report.withdrawn()) {
@@ -281,7 +319,8 @@ public final class OfcDiscovery {
             counts[0],
             counts[1],
             withdrawn.size(),
-            paged.stopped());
+            paged.stopped(),
+            List.copyOf(listedIssuers));
     LOG.atInfo()
         .setMessage("discovery.searched")
         .addKeyValue("pages", reports.pages())
