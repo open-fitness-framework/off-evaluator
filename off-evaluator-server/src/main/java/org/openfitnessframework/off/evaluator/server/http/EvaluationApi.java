@@ -155,7 +155,7 @@ public final class EvaluationApi {
         case EvaluationResult.Decided decided -> {
           byte[] answer = EvaluationJson.answer(decided);
           ctx.status(200).contentType(Responses.APPLICATION_JSON).result(answer);
-          decided(decided, KIND_SUPPLIED, System.nanoTime() - start, metrics);
+          decided(decided, KIND_SUPPLIED, TRUST_CURATED, System.nanoTime() - start, metrics);
         }
       }
     } catch (EvaluationCapacityException e) {
@@ -213,7 +213,11 @@ public final class EvaluationApi {
 
   /** The event of a decision (AC-11) and its metrics; {@code kind} supplied or built. */
   static void decided(
-      EvaluationResult.Decided decided, String kind, long nanos, @Nullable OvaMetrics metrics) {
+      EvaluationResult.Decided decided,
+      String kind,
+      String trust,
+      long nanos,
+      @Nullable OvaMetrics metrics) {
     FitnessDecision decision = decided.decision();
     DecisionResult result = decision.result();
     List<String> errors = decision.errors().stream().map(DecisionError::code).distinct().toList();
@@ -232,10 +236,16 @@ public final class EvaluationApi {
         .log();
     OvaMetrics m = metrics;
     if (m != null) {
-      m.decision(kind, status, resultName, errors, decided.resolvedBytes(), nanos);
+      m.decision(kind, trust, status, resultName, errors, decided.resolvedBytes(), nanos);
     }
   }
 
   /** The {@code kind} of an evaluation of a supplied request. */
   static final String KIND_SUPPLIED = "supplied";
+
+  /** The {@code trust} label of an evaluation with a curated policy (PROJ-12, AC-22). */
+  static final String TRUST_CURATED = "curated";
+
+  /** The {@code trust} label of an open-trust build (PROJ-12, AC-22). */
+  static final String TRUST_OPEN = "open";
 }

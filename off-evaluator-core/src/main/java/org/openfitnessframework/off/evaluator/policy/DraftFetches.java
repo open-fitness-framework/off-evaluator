@@ -215,9 +215,11 @@ final class DraftFetches implements AutoCloseable {
     if (answer.complete(result)) {
       String outcome = outcome(result);
       metrics.draftFetch(source, outcome);
+      // the event names stay literal here, so the event catalogue test finds them
       var event =
-          LOG.atInfo()
-              .setMessage(eventName)
+          (eventName.equals(OPEN_TRUST_EVENT)
+                  ? LOG.atInfo().setMessage("open-trust.fetch")
+                  : LOG.atInfo().setMessage("draft.fetch"))
               .addKeyValue("source", source)
               .addKeyValue("scheme", location.scheme())
               .addKeyValue("host", location.host())

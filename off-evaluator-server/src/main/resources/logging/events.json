@@ -118,6 +118,31 @@
         "durationMs": "integer"
       }
     },
+    "open-trust.generated": {
+      "levels": ["INFO"],
+      "description": "An open-trust build generated its policy from the issuers of the pinned reports, or was refused there (PROJ-12). Counts only: no issuer URI, key or kid.",
+      "fields": {
+        "issuers": "integer: issuers considered",
+        "trusted": "integer: issuers trusted",
+        "leftOut": "integer: issuers left out",
+        "keys": "integer: keys taken into the policy",
+        "policy": "string: stored, reused, refused (OPEN_TRUST_NO_ISSUER or OPEN_TRUST_RETIRED) or, on the command line, generated",
+        "durationMs": "integer"
+      }
+    },
+    "open-trust.fetch": {
+      "levels": ["INFO"],
+      "description": "One fetch of an issuer's JWKS for open trust (PROJ-12).",
+      "fields": {
+        "source": "string: jwks",
+        "scheme": "string",
+        "host": "string",
+        "path": "string: never a query string",
+        "answer": "string: fetched, status, too-large, timeout, connection or refused",
+        "status": "integer: the HTTP status, when there is one",
+        "durationMs": "integer"
+      }
+    },
     "policy.draft": {
       "levels": ["INFO"],
       "description": "A policy draft ended.",
@@ -131,9 +156,9 @@
     },
     "policy.change": {
       "levels": ["INFO"],
-      "description": "A publish or retire whose token was accepted, whatever the outcome; the only event with sub.",
+      "description": "A publish or retire whose token was accepted, whatever the outcome, or a version stored by an open-trust build (PROJ-12); the only event with sub.",
       "fields": {
-        "action": "string: published or retired",
+        "action": "string: published, retired or generated",
         "result": "string: changed, unchanged or refused",
         "code": "string: the problem code, when refused",
         "digest": "string: the version's digest, when known",

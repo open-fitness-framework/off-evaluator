@@ -9,9 +9,11 @@ import org.openfitnessframework.off.core.canon.Jcs;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.Digest;
 import org.openfitnessframework.off.evaluator.build.DiscoveryRecord;
+import org.openfitnessframework.off.evaluator.build.OpenTrustRecord;
 import org.openfitnessframework.off.evaluator.definition.SupportedSet;
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationRecord;
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationResult;
+import org.openfitnessframework.off.evaluator.policy.PolicyKind;
 import org.openfitnessframework.off.evaluator.resolve.Answer;
 import org.openfitnessframework.off.evaluator.resolve.AskedSource;
 import org.openfitnessframework.off.evaluator.resolve.Outcome;
@@ -59,11 +61,30 @@ public final class EvaluationJson {
    */
   public static byte[] answer(
       EvaluationResult.Decided decided, @Nullable DiscoveryRecord discovery) {
+    return answer(decided, discovery, null);
+  }
+
+  /**
+   * The answer of an open-trust build (PROJ-12, AC-16): as {@link #answer(EvaluationResult.Decided,
+   * DiscoveryRecord)}, with {@code openTrust} in the record.
+   *
+   * @param decided the evaluation's end
+   * @param discovery what the search found; {@code null} for a supplied request
+   * @param openTrust the generated policy's record; {@code null} for a curated build
+   * @return the JSON bytes
+   */
+  public static byte[] answer(
+      EvaluationResult.Decided decided,
+      @Nullable DiscoveryRecord discovery,
+      @Nullable OpenTrustRecord openTrust) {
     byte[] decision = Jcs.write(decided.decision()).value();
     byte[] request = decided.requestJson();
     ObjectNode recordNode = record(decided.record());
     if (discovery != null) {
       recordNode.set("discovery", BuildJson.discovery(discovery));
+    }
+    if (openTrust != null) {
+      recordNode.set("openTrust", BuildJson.openTrust(openTrust));
     }
     byte[] record = Responses.JSON.writeValueAsBytes(recordNode);
     ByteArrayOutputStream out =
@@ -101,6 +122,11 @@ public final class EvaluationJson {
     } else {
       ObjectNode trustPolicy = ref(policy.ref());
       trustPolicy.put("state", policy.state().apiName());
+      PolicyKind kind = policy.kind();
+      if (kind != null) {
+        // PROJ-12, AC-15
+        trustPolicy.put("kind", kind.code());
+      }
       node.set("trustPolicy", trustPolicy);
     }
     ArrayNode definitions = node.putArray("definitions");
