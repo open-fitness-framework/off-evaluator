@@ -200,6 +200,37 @@ class EvaluateCommandTest {
     assertThat(decision.path("errors").get(0).path("code").asString()).isEqualTo("INVALID_PROFILE");
   }
 
+  /** PROJ-14, AC-3: a policy pinned by a location id is authorized by the file's digest. */
+  @Test
+  void aPolicyPinnedByALocationIsAuthorizedByTheDigestOfAPolicyFile() throws IOException {
+    byte[] report = appendix.report("https://validator.example/reports/r1");
+    Path reportFile = write("report.jwt", report);
+    ArtifactRef byLocation =
+        new ArtifactRef(Appendix.POLICY_ID + "/3.json", appendix.policyRef().digest());
+    Path request =
+        write(
+            "request.json",
+            appendix.request(
+                byLocation,
+                List.of(Appendix.ref("https://validator.example/reports/r1.jwt", report))));
+
+    assertThat(run(args(request, profile, reportFile), "--json")).isZero();
+
+    JsonNode body = json();
+    assertThat(body.path("decision").path("result").asString()).isEqualTo("FIT");
+    JsonNode policyEntry = body.path("record").path("trustPolicy");
+    assertThat(policyEntry.path("id").asString()).isEqualTo(byLocation.id());
+    assertThat(policyEntry.path("state").asString()).isEqualTo("authorized");
+    assertThat(
+            body.path("record")
+                .path("resolution")
+                .path("artifacts")
+                .get(1)
+                .path("source")
+                .asString())
+        .isEqualTo("policy-store");
+  }
+
   @Test
   void ac2PolicyNotAmongThePolicyFilesGivesPolicyUnavailable() throws IOException {
     Path other = write("other-policy.json", appendix.policyVersion("4"));

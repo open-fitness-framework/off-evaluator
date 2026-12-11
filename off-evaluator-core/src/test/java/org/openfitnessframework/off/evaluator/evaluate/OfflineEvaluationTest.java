@@ -96,6 +96,78 @@ class OfflineEvaluationTest {
         .containsExactly("supplied", "policy-store", "supplied");
   }
 
+  /** PROJ-14, AC-3: a policy pinned by another id is authorized by the digest of a file. */
+  @Test
+  void aPolicyPinnedByALocationIsAuthorizedByTheDigestOfAFile() {
+    byte[] report = appendix.report("https://validator.example/reports/r1");
+    ArtifactRef reportRef = Appendix.ref("https://validator.example/reports/r1.jwt", report);
+    ArtifactRef byLocation =
+        new ArtifactRef(appendix.policyRef().id() + "/3.json", appendix.policyRef().digest());
+    byte[] byId = appendix.request(appendix.policyRef(), List.of(reportRef));
+    byte[] byLoc = appendix.request(byLocation, List.of(reportRef));
+    Instant at = Instant.parse("2026-11-28T12:00:03Z");
+
+    EvaluationResult.Decided documentId =
+        evaluate(
+            byDigest(appendix.policy),
+            fixedIds(),
+            OfflineEvaluation.input(byId, List.of(appendix.profile, report), at));
+    EvaluationResult.Decided location =
+        evaluate(
+            byDigest(appendix.policy),
+            fixedIds(),
+            OfflineEvaluation.input(byLoc, List.of(appendix.profile, report), at));
+
+    assertThat(location.decision().result()).hasToString("FIT");
+    assertThat(location.decision().requirementResults())
+        .isEqualTo(documentId.decision().requirementResults());
+    assertThat(location.decision().limitations()).isEqualTo(documentId.decision().limitations());
+    EvaluationRecord.PolicyEntry policy = Objects.requireNonNull(location.record().trustPolicy());
+    assertThat(policy.ref()).isEqualTo(byLocation);
+    assertThat(policy.state()).isEqualTo(PolicyState.AUTHORIZED);
+    assertThat(Objects.requireNonNull(location.record().resolution()).entries())
+        .extracting(e -> ((Outcome.Resolved) e.outcome()).source())
+        .containsExactly("supplied", "policy-store", "supplied");
+
+    // the exact files of the conformance adapter keep off-core's rule
+    EvaluationResult.Decided exact =
+        evaluate(
+            policies(appendix.policy),
+            fixedIds(),
+            OfflineEvaluation.input(byLoc, List.of(appendix.profile, report), at));
+    assertThat(exact.decision().errors())
+        .extracting(DecisionError::code)
+        .contains("POLICY_UNAVAILABLE");
+    assertThat(Objects.requireNonNull(exact.record().trustPolicy()).state())
+        .isEqualTo(PolicyState.NOT_IN_STORE);
+
+    // a digest that is none of the files stays unavailable
+    ArtifactRef unknown =
+        new ArtifactRef(byLocation.id(), Digests.sha256(appendix.policyVersion("9")));
+    EvaluationResult.Decided missing =
+        evaluate(
+            byDigest(appendix.policy),
+            fixedIds(),
+            OfflineEvaluation.input(
+                appendix.request(unknown, List.of(reportRef)),
+                List.of(appendix.profile, report),
+                at));
+    assertThat(missing.decision().errors())
+        .extracting(DecisionError::code)
+        .contains("POLICY_UNAVAILABLE");
+    assertThat(Objects.requireNonNull(missing.record().trustPolicy()).state())
+        .isEqualTo(PolicyState.NOT_IN_STORE);
+  }
+
+  private static PolicyFiles byDigest(byte[] file) {
+    return PolicyFiles.byDigest(
+        Map.of(((PolicyFiles.Checked.Valid) PolicyFiles.check(file)).ref(), file));
+  }
+
+  private static DecisionIds fixedIds() {
+    return DecisionIds.random(() -> new UUID(0, 1));
+  }
+
   @Test
   void aPolicyThatIsNotAmongTheFilesGivesPolicyUnavailable() {
     byte[] other = appendix.policyVersion("4");

@@ -243,8 +243,8 @@ public final class EvaluationService {
           0);
     }
 
-    Set<ArtifactRef> authorized = authorized(input.organisation());
     PolicyEntry policy = policies.entry(input.organisation(), request.trustPolicy());
+    Set<ArtifactRef> authorized = authorized(input.organisation(), policy);
     ResolveResult resolution =
         resolver.resolve(
             input.organisation(),
@@ -373,8 +373,19 @@ public final class EvaluationService {
         artifacts.totalBytes());
   }
 
-  private Set<ArtifactRef> authorized(String organisation) {
+  /**
+   * The set off-core authorizes for one evaluation: the organisation's versions and, when the
+   * pinned policy is authorized by its digest, its reference exactly as pinned (PROJ-14, AC-1), so
+   * that a policy pinned by a location {@code id} decides as under its document {@code id}.
+   */
+  private Set<ArtifactRef> authorized(String organisation, PolicyEntry policy) {
     Set<ArtifactRef> authorized = policies.authorized(organisation);
+    if (policy.state() == EvaluationRecord.PolicyState.AUTHORIZED
+        && !authorized.contains(policy.ref())) {
+      Set<ArtifactRef> with = new HashSet<>(authorized);
+      with.add(policy.ref());
+      return with;
+    }
     return authorized.isEmpty() ? Set.of(NO_POLICY) : authorized;
   }
 
