@@ -178,6 +178,70 @@ public final class FetchLocation {
     return new FetchLocation(URI.create(address), address);
   }
 
+  /**
+   * A page of the OFC's profile search by purpose under this base: {@code
+   * <base>v1/profiles?purpose=<purpose>}, followed by {@code &cursor=<cursor>} for a following page
+   * (PROJ-11, AC-11). Every value is percent-encoded as UTF-8; the cursor is only ever a query
+   * value under the configured base, never an address taken from an answer.
+   *
+   * @param purpose the purpose URI, exactly as in the build
+   * @param cursor the cursor of the previous page's {@code next}, {@code null} for the first page
+   * @return the location
+   */
+  public FetchLocation profiles(String purpose, @Nullable String cursor) {
+    String address = text + "v1/profiles?purpose=" + percentEncode(purpose) + cursor(cursor);
+    return new FetchLocation(URI.create(address), address);
+  }
+
+  /**
+   * A page of the OFC's report search by asset under this base: {@code
+   * <base>v1/reports?assetId=<assetId>&withdrawn=include&limit=1000}, followed by {@code
+   * &cursor=<cursor>} for a following page (PROJ-11, AC-13). Every value is percent-encoded.
+   *
+   * @param assetId the subject's {@code assetId}
+   * @param cursor the cursor of the previous page's {@code next}, {@code null} for the first page
+   * @return the location
+   */
+  public FetchLocation reports(String assetId, @Nullable String cursor) {
+    String address =
+        text
+            + "v1/reports?assetId="
+            + percentEncode(assetId)
+            + "&withdrawn=include&limit=1000"
+            + cursor(cursor);
+    return new FetchLocation(URI.create(address), address);
+  }
+
+  private static String cursor(@Nullable String cursor) {
+    return cursor == null ? "" : "&cursor=" + percentEncode(cursor);
+  }
+
+  /**
+   * The id of an artifact the OFC lists with an {@code href} (PROJ-11, AC-15): an absolute {@code
+   * href} as it is; a root-relative one ({@code /…}, not {@code //…}) appended to this base without
+   * its leading {@code /}, so that a path prefix of the base is kept. Never fetched by the builder.
+   *
+   * @param href the listed {@code href}
+   * @return the absolute URL; empty if the {@code href} does not become one (EC-9)
+   */
+  public Optional<String> listed(String href) {
+    String candidate;
+    if (href.startsWith("/") && !href.startsWith("//")) {
+      candidate = text + href.substring(1);
+    } else {
+      candidate = href;
+    }
+    URI uri = parse(candidate);
+    if (uri == null
+        || !uri.isAbsolute()
+        || uri.isOpaque()
+        || uri.getHost() == null
+        || uri.getHost().isEmpty()) {
+      return Optional.empty();
+    }
+    return Optional.of(candidate);
+  }
+
   private static String withoutFragment(String url) {
     int hash = url.indexOf('#');
     return hash >= 0 ? url.substring(0, hash) : url;

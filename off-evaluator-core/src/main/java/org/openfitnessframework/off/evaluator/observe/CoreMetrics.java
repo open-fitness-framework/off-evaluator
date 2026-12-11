@@ -79,4 +79,12 @@ public interface CoreMetrics {
    * @param nanos how long it took
    */
   default void query(String name, long nanos) {}
+
+  /**
+   * One page of a search at the OFC asked by a build (PROJ-11, AC-34).
+   *
+   * @param target {@code profiles} or {@code reports}
+   * @param result {@code ok}, {@code unavailable} or {@code invalid}
+   */
+  default void discoverySearch(String target, String result) {}
 }
