@@ -371,6 +371,56 @@ class OpenTrustBuildIntegrationTest {
   }
 
   @Test
+  void aListedIssuerThatDiffersFromTheReportsIssuerIsTrustedButTheReportExcluded()
+      throws Exception {
+    // EC-5: the OFC lists /listed; the credential inside names /inside
+    Appendix.IssuerKey signer = key("inside-1");
+    issuers.json("/listed", DraftStubs.jwks(signer.jwk()));
+    byte[] jws =
+        appendix.report("https://validator.example/reports/odd", issuer("/inside"), signer);
+    String hex = ofc.listReport(jws, VALID_FROM, issuer("/listed"), true);
+
+    BuildOutcome.Decided decided = decided(build("org-odd"));
+
+    TrustPolicy policy =
+        TrustPolicy.read(storedBytes(store.list("org-odd").getFirst().versions().getFirst()))
+            .value();
+    assertThat(policy.trustedIssuers()).hasSize(1);
+    assertThat(policy.trustedIssuers().getFirst().issuer()).isEqualTo(issuer("/listed"));
+    EvaluationRecord.ReportEntry report =
+        decided.decided().record().reports().stream()
+            .filter(r -> r.ref().digest().value().equals(hex))
+            .findFirst()
+            .orElseThrow();
+    assertThat(report.reasons()).contains("UNTRUSTED_ISSUER");
+    assertThat(issuers.count("/inside")).isZero();
+  }
+
+  @Test
+  void moreThanTenThousandReportsStopTheSearchAndTheirIssuerIsFetchedOnce() throws Exception {
+    // EC-6, EC-9: one issuer in every listing, more than 10,000 listings
+    issuers.json("/many", DraftStubs.jwks(key("many-1").jwk()));
+    for (int i = 0; i < 10_500; i++) {
+      String hex = String.format("%064x", i + 1);
+      ofc.reports.add(
+          new StubOfc.Item(hex, "/artifacts/sha256/" + hex, VALID_FROM, null, issuer("/many")));
+    }
+
+    BuildOutcome.Decided decided = decided(build("org-many"));
+
+    assertThat(decided.discovery().stopped()).isTrue();
+    assertThat(issuers.count("/many")).isEqualTo(1);
+    FitnessDecision decision = decided.decided().decision();
+    assertThat(decision.errors()).extracting(e -> e.code()).contains("RESOURCE_LIMIT");
+    assertThat(decision.limitations().getFirst())
+        .contains("the search stopped after more than 10,000 reports.")
+        .endsWith(RequestBuilder.OPEN_TRUST_SENTENCE)
+        .doesNotContain("\n");
+    assertThat(Objects.requireNonNull(decided.openTrust()).issuers())
+        .containsExactly(new OpenTrust.IssuerOutcome(issuer("/many"), 1, null, null));
+  }
+
+  @Test
   void noIssuerLeftIsARefusalAndNothingIsStored() throws Exception {
     // EC-2: no report at all
     BuildOutcome none = build("org-none");
