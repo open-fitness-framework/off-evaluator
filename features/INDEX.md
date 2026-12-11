@@ -19,18 +19,18 @@ Next free ID: PROJ-16
 | PROJ-11 | Request building through OFC discovery: `POST /v1/evaluations:build` with profile by id + digest or purpose (`PROFILE_AMBIGUOUS`, `PROFILE_NOT_FOUND`) and policy by id (newest) or id + digest, all reports by asset with `withdrawn=include` up to `evaluatedAt`, pinned by the OFC byte URL and sorted by digest, the discovery line in `limitations` through off-core PROJ-19 (caller-stated evidence set), `record.discovery`, a local `ova build-and-evaluate` | Product | Done | [PROJ-11-request-building](PROJ-11-request-building/) |
 | PROJ-12 | Open trust: `trust: "open"` in request building, a policy `urn:ova:open-trust` generated from the issuers of the pinned reports (keys from each issuer URI, unusable issuers left out), its version from its content, stored as generated or reused and pinned, stated in the evidence-set statement, `record.openTrust`, `ova build-and-evaluate --open-trust --policy-out` | Product | Planned | [PROJ-12-open-trust](PROJ-12-open-trust/) |
 | PROJ-13 | Application observability: JSON log lines with `X-Request-Id` (taken over or generated, forwarded to the OFC only) and an event catalogue in resources that a test enforces, `sub` only on policy changes, stack frames without messages, Prometheus metrics on a management port (off by default), idle RSS at most 256 MiB tested | Product | Done | [PROJ-13-observability](PROJ-13-observability/) |
-| PROJ-14 | Specification examples end to end against the OFC example environment: the six documented requests from supplied and built requests, with the examples' definitions in `OVA_DEFINITIONS_DIR`, the clinical-trial guide as UNSUPPORTED_EXTENSION | Product | Roadmap | |
+| PROJ-14 | Specification examples end to end: a non-required CI workflow `examples` against off-catalogue v0.1.1's example environment (examples of off-specification `6caf96d`, two pinned checkouts, nothing copied): the six documented requests through `POST /v1/evaluations` and `POST /v1/evaluations:build`, compared with the expected decisions, the clinical-trial requests as `UNSUPPORTED_EXTENSION`; a pinned trust policy matched by digest within the organisation (amends PROJ-7, PROJ-9) | Product | Planned | [PROJ-14-specification-examples](PROJ-14-specification-examples/) |
 | PROJ-15 | Policy CLI: `ova policy validate` and `diff` offline, `draft` and `publish` through a running OVA's API (`--api`, `--token-file`), split off from PROJ-9 | Product | Done | [PROJ-15-policy-cli](PROJ-15-policy-cli/) |
 
 **Build order:**
 ```
 P0: PROJ-1 → PROJ-2 → PROJ-4 → PROJ-5 → PROJ-6 → PROJ-7
 P1: PROJ-3 (after PROJ-6) ∥ PROJ-8 (after PROJ-5 to PROJ-7) → PROJ-9 (after PROJ-7) → PROJ-10 (after PROJ-3, PROJ-9)
-P2: PROJ-15 (after PROJ-8, PROJ-9) ∥ PROJ-11 (after PROJ-7, PROJ-9, PROJ-13 and the off-core release with off-core PROJ-19) → PROJ-12 (after PROJ-8, PROJ-11, PROJ-13) ∥ PROJ-13 (after PROJ-7 to PROJ-9, PROJ-15) → PROJ-14 (after PROJ-11)
+P2: PROJ-15 (after PROJ-8, PROJ-9) ∥ PROJ-11 (after PROJ-7, PROJ-9, PROJ-13 and the off-core release with off-core PROJ-19) → PROJ-12 (after PROJ-8, PROJ-11, PROJ-13) ∥ PROJ-13 (after PROJ-7 to PROJ-9, PROJ-15) → PROJ-14 (after PROJ-9, PROJ-11)
 Product features start as soon as PROJ-2 is done and off-core 0.2.0 is on Maven Central.
 ```
 
-Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4, 5 · PROJ-7 ← 2, 4, 5, 6 · PROJ-8 ← 2, 4, 5, 6, 7 · PROJ-9 ← 2, 6, 7 · PROJ-10 ← 2, 3, 9 · PROJ-11 ← 2, 4, 5, 6, 7, 9, 13, 15, off-core PROJ-19 released · PROJ-12 ← 2, 4, 5, 6, 7, 8, 11, 13 · PROJ-13 ← 2, 3, 4, 5, 6, 7, 8, 9, 15 · PROJ-14 ← 7, 11 · PROJ-15 ← 2, 4, 5, 7, 8, 9
+Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4, 5 · PROJ-7 ← 2, 4, 5, 6 · PROJ-8 ← 2, 4, 5, 6, 7 · PROJ-9 ← 2, 6, 7 · PROJ-10 ← 2, 3, 9 · PROJ-11 ← 2, 4, 5, 6, 7, 9, 13, 15, off-core PROJ-19 released · PROJ-12 ← 2, 4, 5, 6, 7, 8, 11, 13 · PROJ-13 ← 2, 3, 4, 5, 6, 7, 8, 9, 15 · PROJ-14 ← 2, 4, 5, 6, 7, 9, 11 · PROJ-15 ← 2, 4, 5, 7, 8, 9
 
 PROJ-10 (release) is specified as soon as PROJ-9 is, so that the release path is tested long before the first real tag.
 
