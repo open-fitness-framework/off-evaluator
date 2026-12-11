@@ -19,3 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Conformance adapter `ova-conformance-adapter-X.Y.Z.jar` for off-conformance (protocol version 1, class `core-evaluator`).
 - Operator command `ova pseudonymise` to erase a person's `sub` from the change records (GDPR).
 - Releases with one tag and one approval: the image is tested with the end-to-end suite and scanned before it is published; JARs with SBOM, `SHA256SUMS` and attestations on the GitHub Release.
+- Workflow `examples`: the documented decisions of the OFF specification (Appendix A and the INSPIRE and tree-vitality guides, supplied and built, and the clinical-trial requests) reproduced by the OVA against off-catalogue's example environment, with the pins in `.github/examples.env`; runnable locally with `.github/scripts/run-examples`.
+
+### Changed
+
+- A request's trust policy is matched by its digest among the caller organisation's versions, whatever `id` it pins (e.g. a location such as `…/3.json`), in the service and in `ova evaluate --policy`; a digest only another organisation holds stays `not-in-store`.
