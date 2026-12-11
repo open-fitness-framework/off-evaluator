@@ -1,0 +1,325 @@
+package org.openfitnessframework.off.evaluator.build;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import org.jspecify.annotations.Nullable;
+import org.openfitnessframework.off.core.OffCore;
+import org.openfitnessframework.off.core.Validation;
+import org.openfitnessframework.off.core.Violation;
+import org.openfitnessframework.off.core.canon.Jcs;
+import org.openfitnessframework.off.core.json.JsonArray;
+import org.openfitnessframework.off.core.json.JsonObject;
+import org.openfitnessframework.off.core.json.JsonString;
+import org.openfitnessframework.off.core.json.JsonValue;
+import org.openfitnessframework.off.core.model.ArtifactRef;
+import org.openfitnessframework.off.core.model.EvaluationRequest;
+import org.openfitnessframework.off.core.model.FitnessProfile;
+import org.openfitnessframework.off.core.model.TrustPolicy;
+import org.openfitnessframework.off.core.value.Timestamps;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationInput;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationResult;
+import org.openfitnessframework.off.evaluator.evaluate.EvaluationService;
+import org.openfitnessframework.off.evaluator.evaluate.EvidenceSet;
+import org.openfitnessframework.off.evaluator.fetch.Allowance;
+import org.openfitnessframework.off.evaluator.resolve.Answer;
+import org.openfitnessframework.off.evaluator.resolve.AskedSource;
+import org.openfitnessframework.off.evaluator.resolve.Resolver;
+
+/**
+ * Builds an evaluation request through OFC discovery and evaluates it (PROJ-11): the {@code
+ * decidedAt} rules, the trust policy, the profile (pinned or found by purpose), the reports the OFC
+ * lists for the asset up to {@code evaluatedAt}, the request as JCS bytes checked with off-core's
+ * readers, and PROJ-7's evaluation with the discovery line as the evidence-set statement. Nothing
+ * is stored. Thread-safe.
+ */
+public final class RequestBuilder {
+
+  /** The discovery line (AC-21), before the asset id. */
+  static final String LINE_START =
+      "Evidence set discovered by the evaluator: every report the deployment's OFF Catalogue"
+          + " listed for assetId ";
+
+  /** The discovery line, between the asset id and {@code searchedAt}. */
+  static final String LINE_AT = " at ";
+
+  /** The discovery line, after {@code searchedAt}. */
+  static final String LINE_END =
+      ", withdrawn reports included, with validFrom at or before evaluatedAt; no other source was"
+          + " searched";
+
+  /** The end of the discovery line when the search stopped (AC-17). */
+  static final String LINE_STOPPED = "; the search stopped after more than 10,000 reports.";
+
+  private final EvaluationService service;
+  private final Resolver resolver;
+  private final BuildPolicies policies;
+  private final @Nullable OfcDiscovery discovery;
+  private final Clock clock;
+
+  /**
+   * Creates the builder.
+   *
+   * @param service PROJ-7's evaluation
+   * @param resolver PROJ-6's resolver, the same the service uses
+   * @param policies where the pinned trust policy comes from
+   * @param discovery the OFC search; {@code null} without {@code OVA_OFC_BASE_URL}
+   * @param clock starts the deadline
+   */
+  public RequestBuilder(
+      EvaluationService service,
+      Resolver resolver,
+      BuildPolicies policies,
+      @Nullable OfcDiscovery discovery,
+      Clock clock) {
+    this.service = Objects.requireNonNull(service, "service");
+    this.resolver = Objects.requireNonNull(resolver, "resolver");
+    this.policies = Objects.requireNonNull(policies, "policies");
+    this.discovery = discovery;
+    this.clock = Objects.requireNonNull(clock, "clock");
+  }
+
+  /**
+   * The discovery line (AC-21).
+   *
+   * @param assetId the asset searched
+   * @param searchedAt when the first report page was asked, whole seconds
+   * @param stopped whether the search stopped after more than 10,000 reports (AC-17)
+   * @return the line
+   */
+  public static String discoveryLine(String assetId, Instant searchedAt, boolean stopped) {
+    return LINE_START
+        + assetId
+        + LINE_AT
+        + Timestamps.format(searchedAt)
+        + LINE_END
+        + (stopped ? LINE_STOPPED : ".");
+  }
+
+  /**
+   * Builds and evaluates.
+   *
+   * @param body the build body
+   * @param organisation the caller's organisation
+   * @param decidedAt the caller's {@code decidedAt}; {@code null} for the clock
+   * @param allowance the build's share of the byte budget
+   * @param requestId sent with every search and fetch to the OFC, {@code null} for none
+   * @return the decision or the refusal
+   * @throws InterruptedException if the build is cancelled
+   * @throws RuntimeException the policy store's or the allowance's failure
+   */
+  public BuildOutcome build(
+      BuildBody body,
+      String organisation,
+      @Nullable Instant decidedAt,
+      Allowance allowance,
+      @Nullable String requestId)
+      throws InterruptedException {
+    // AC-5: before the OFC is asked
+    switch (service.decidedAt(body.evaluatedAt(), decidedAt)) {
+      case EvaluationService.DecidedAt.At at -> {
+        // checked again by the evaluation
+      }
+      case EvaluationService.DecidedAt.Refused refused -> {
+        return refusal(refused.refusal());
+      }
+    }
+    OfcDiscovery ofc = discovery;
+    if (ofc == null) {
+      return new BuildOutcome.OfcNotConfigured();
+    }
+
+    ArtifactRef policyRef;
+    TrustPolicy policy;
+    switch (policies.find(organisation, body.trustPolicy())) {
+      case BuildPolicies.Lookup.NotFound n -> {
+        return new BuildOutcome.PolicyNotFound();
+      }
+      case BuildPolicies.Lookup.Retired r -> {
+        return new BuildOutcome.PolicyRetired();
+      }
+      case BuildPolicies.Lookup.Found found -> {
+        Validation<TrustPolicy> read = TrustPolicy.read(found.bytes());
+        if (!read.isValid()) {
+          return new BuildOutcome.Invalid(prefixed("/trustPolicy", read.violations()));
+        }
+        policyRef = found.ref();
+        policy = read.value();
+      }
+    }
+
+    // AC-19: one deadline for discovery and resolution, from the first question to the OFC
+    Instant deadline = clock.instant().plus(resolver.settings().deadline());
+
+    ArtifactRef profileRef = body.profile();
+    String purpose = body.purpose();
+    if (profileRef == null) {
+      switch (ofc.profiles(Objects.requireNonNull(purpose), allowance, requestId, deadline)) {
+        case OfcDiscovery.Search.Unavailable<List<OfcDiscovery.ListedProfile>> u -> {
+          return new BuildOutcome.OfcUnavailable(u.cause());
+        }
+        case OfcDiscovery.Search.Found<List<OfcDiscovery.ListedProfile>> found -> {
+          List<OfcDiscovery.ListedProfile> listed = found.value();
+          if (listed.isEmpty()) {
+            return new BuildOutcome.ProfileNotFound(List.of());
+          }
+          if (listed.size() > 1) {
+            return new BuildOutcome.ProfileAmbiguous(listed);
+          }
+          profileRef = new ArtifactRef(listed.getFirst().id(), listed.getFirst().digest());
+        }
+      }
+    }
+
+    FitnessProfile profile;
+    switch (resolver.resolveProfile(profileRef, allowance, requestId, deadline)) {
+      case Resolver.Single.DeadlinePassed d -> {
+        return new BuildOutcome.OfcUnavailable("deadline");
+      }
+      case Resolver.Single.Missing missing -> {
+        if (ofcUnavailable(missing.asked())) {
+          return new BuildOutcome.OfcUnavailable("profile");
+        }
+        return new BuildOutcome.ProfileNotFound(missing.asked());
+      }
+      case Resolver.Single.Resolved resolved -> {
+        // the evaluation takes the bytes again from the cache or a source
+        allowance.give(resolved.bytes().length);
+        Validation<FitnessProfile> read = FitnessProfile.read(resolved.bytes());
+        if (!read.isValid()) {
+          return new BuildOutcome.Invalid(prefixed("/profile", read.violations()));
+        }
+        profile = read.value();
+      }
+    }
+
+    // AC-12: the request without reports, before the OFC is searched for them
+    List<BuildViolation> early =
+        requestViolations(request(body, profile, profileRef, policy, policyRef, List.of()));
+    if (!early.isEmpty()) {
+      return new BuildOutcome.Invalid(early);
+    }
+
+    OfcDiscovery.Reports reports;
+    switch (ofc.reports(body.assetId(), body.evaluatedAt(), allowance, requestId, deadline)) {
+      case OfcDiscovery.Search.Unavailable<OfcDiscovery.Reports> u -> {
+        return new BuildOutcome.OfcUnavailable(u.cause());
+      }
+      case OfcDiscovery.Search.Found<OfcDiscovery.Reports> found -> reports = found.value();
+    }
+
+    JsonObject request = request(body, profile, profileRef, policy, policyRef, reports.pinned());
+    List<BuildViolation> late = requestViolations(request);
+    if (!late.isEmpty()) {
+      return new BuildOutcome.Invalid(late);
+    }
+    byte[] bytes = Jcs.write(request).value();
+    String line = discoveryLine(body.assetId(), reports.searchedAt(), reports.stopped());
+    EvaluationResult result =
+        service.evaluate(
+            new EvaluationInput(bytes, List.of(), organisation, decidedAt),
+            allowance,
+            requestId,
+            new EvidenceSet(line, deadline));
+    if (!(result instanceof EvaluationResult.Decided decided)) {
+      return refusal(result);
+    }
+    return new BuildOutcome.Decided(
+        decided,
+        new DiscoveryRecord(
+            purpose,
+            body.assetId(),
+            reports.searchedAt(),
+            reports.pages(),
+            reports.listed(),
+            reports.pinned().size(),
+            reports.notYetValid(),
+            reports.withdrawnPinned(),
+            reports.stopped()));
+  }
+
+  private static BuildOutcome refusal(EvaluationResult result) {
+    return result instanceof EvaluationResult.EvaluatedAtInFuture
+        ? new BuildOutcome.EvaluatedAtInFuture()
+        : new BuildOutcome.DecidedAtBeforeEvaluatedAt();
+  }
+
+  /** AC-10: the OFC could not be asked (not a not-found, deleted or other answer). */
+  private static boolean ofcUnavailable(List<AskedSource> asked) {
+    for (AskedSource source : asked) {
+      if (source.source().equals(Resolver.OFC) && source.answer() instanceof Answer.Unavailable) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The request (AC-20): {@code purpose} is the profile's {@code purpose.id}; {@code
+   * requiredExtensions} the profile's declarations followed by the policy's further ones
+   * (off-core's {@code RequestAssembler} rule), absent when both are empty.
+   */
+  static JsonObject request(
+      BuildBody body,
+      FitnessProfile profile,
+      ArtifactRef profileRef,
+      TrustPolicy policy,
+      ArtifactRef policyRef,
+      List<ArtifactRef> reports) {
+    Map<String, JsonValue> members = new LinkedHashMap<>();
+    members.put("specVersion", new JsonString(OffCore.SPEC_VERSION));
+    members.put("type", new JsonString("EvaluationRequest"));
+    members.put("id", new JsonString(body.id()));
+    members.put("subject", body.subject());
+    members.put("scope", body.scope());
+    members.put("purpose", new JsonString(profile.purpose().id()));
+    members.put("profile", profileRef.toJson());
+    members.put("trustPolicy", policyRef.toJson());
+    members.put("evaluatedAt", new JsonString(Timestamps.format(body.evaluatedAt())));
+    List<JsonValue> resources = new ArrayList<>(reports.size());
+    for (ArtifactRef report : reports) {
+      resources.add(report.toJson());
+    }
+    members.put("reportResources", new JsonArray(resources));
+    Set<String> extensions = new LinkedHashSet<>();
+    extensions.addAll(Objects.requireNonNullElse(profile.requiredExtensions(), List.of()));
+    extensions.addAll(Objects.requireNonNullElse(policy.requiredExtensions(), List.of()));
+    if (!extensions.isEmpty()) {
+      List<JsonValue> values = new ArrayList<>();
+      for (String extension : extensions) {
+        values.add(new JsonString(extension));
+      }
+      members.put("requiredExtensions", new JsonArray(values));
+    }
+    return new JsonObject(members);
+  }
+
+  /**
+   * AC-12: off-core's violations of the request, except those of a scope, which is passed on for
+   * the evaluation to decide (EC-10).
+   */
+  static List<BuildViolation> requestViolations(JsonObject request) {
+    Validation<EvaluationRequest> read = EvaluationRequest.read(request);
+    List<BuildViolation> violations = new ArrayList<>();
+    for (Violation v : read.violations()) {
+      if (!v.pointer().equals("/scope") && !v.pointer().startsWith("/scope/")) {
+        violations.add(new BuildViolation(v.pointer(), v.code().name()));
+      }
+    }
+    return violations;
+  }
+
+  private static List<BuildViolation> prefixed(String prefix, List<Violation> violations) {
+    List<BuildViolation> out = new ArrayList<>();
+    for (Violation v : violations) {
+      out.add(new BuildViolation(prefix + v.pointer(), v.code().name()));
+    }
+    return out;
+  }
+}

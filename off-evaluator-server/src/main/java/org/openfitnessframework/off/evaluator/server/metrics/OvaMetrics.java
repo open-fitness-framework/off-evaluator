@@ -56,6 +56,7 @@ public final class OvaMetrics implements CoreMetrics {
   private final Counter policyDrafts;
   private final Counter draftFetches;
   private final Histogram queryDuration;
+  private final Counter discoverySearches;
 
   /**
    * Creates the metrics with the build's version and commit in {@code ova_build_info}.
@@ -148,6 +149,12 @@ public final class OvaMetrics implements CoreMetrics {
             .name("ova_draft_fetches_total")
             .help("Fetches of policy drafts by source and result")
             .labelNames("source", "result")
+            .register(registry);
+    discoverySearches =
+        Counter.builder()
+            .name("ova_discovery_searches_total")
+            .help("Search pages a build asked the OFC for, by target and result")
+            .labelNames("target", "result")
             .register(registry);
     queryDuration =
         Histogram.builder()
@@ -328,6 +335,13 @@ public final class OvaMetrics implements CoreMetrics {
   @Override
   public void draftFetch(String source, String result) {
     draftFetches.labelValues(source, result).inc();
+  }
+
+  // --- request building ------------------------------------------------------------------------
+
+  @Override
+  public void discoverySearch(String target, String result) {
+    discoverySearches.labelValues(target, result).inc();
   }
 
   // --- database and definitions ----------------------------------------------------------------

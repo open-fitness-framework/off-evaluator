@@ -139,11 +139,7 @@ public final class EvaluationApi {
               connection);
       if (watched.isEmpty()) {
         // EC-6: the fetches are cancelled; the bytes go back when the lease closes below
-        LOG.atInfo()
-            .setMessage("evaluation.cancelled")
-            .addKeyValue("reason", "caller-closed")
-            .addKeyValue("durationMs", (System.nanoTime() - start) / 1_000_000)
-            .log();
+        cancelled(start);
         return;
       }
       if (connection.sentMore()) {
@@ -159,7 +155,7 @@ public final class EvaluationApi {
         case EvaluationResult.Decided decided -> {
           byte[] answer = EvaluationJson.answer(decided);
           ctx.status(200).contentType(Responses.APPLICATION_JSON).result(answer);
-          decided(decided, System.nanoTime() - start);
+          decided(decided, KIND_SUPPLIED, System.nanoTime() - start, metrics);
         }
       }
     } catch (EvaluationCapacityException e) {
@@ -175,10 +171,9 @@ public final class EvaluationApi {
    *
    * @return the result, empty if the caller has gone
    */
-  static Optional<EvaluationResult> watched(
-      Callable<EvaluationResult> evaluation, CallerConnection connection)
+  static <T> Optional<T> watched(Callable<T> evaluation, CallerConnection connection)
       throws InterruptedException {
-    FutureTask<EvaluationResult> task = new FutureTask<>(evaluation);
+    FutureTask<T> task = new FutureTask<>(evaluation);
     Thread thread = Thread.ofVirtual().name("ova-evaluation").start(task);
     try {
       while (true) {
@@ -207,8 +202,18 @@ public final class EvaluationApi {
     }
   }
 
-  /** The event of a decision (AC-11) and its metrics. */
-  private void decided(EvaluationResult.Decided decided, long nanos) {
+  /** The event of an evaluation the caller left (EC-6). */
+  static void cancelled(long start) {
+    LOG.atInfo()
+        .setMessage("evaluation.cancelled")
+        .addKeyValue("reason", "caller-closed")
+        .addKeyValue("durationMs", (System.nanoTime() - start) / 1_000_000)
+        .log();
+  }
+
+  /** The event of a decision (AC-11) and its metrics; {@code kind} supplied or built. */
+  static void decided(
+      EvaluationResult.Decided decided, String kind, long nanos, @Nullable OvaMetrics metrics) {
     FitnessDecision decision = decided.decision();
     DecisionResult result = decision.result();
     List<String> errors = decision.errors().stream().map(DecisionError::code).distinct().toList();
@@ -217,7 +222,7 @@ public final class EvaluationApi {
     LOG.atInfo()
         .setMessage("evaluation.decided")
         .addKeyValue("id", decision.id())
-        .addKeyValue("kind", KIND_SUPPLIED)
+        .addKeyValue("kind", kind)
         .addKeyValue("evaluationStatus", status)
         .addKeyValue("result", resultName)
         .addKeyValue("errors", errors)
@@ -227,7 +232,7 @@ public final class EvaluationApi {
         .log();
     OvaMetrics m = metrics;
     if (m != null) {
-      m.decision(KIND_SUPPLIED, status, resultName, errors, decided.resolvedBytes(), nanos);
+      m.decision(kind, status, resultName, errors, decided.resolvedBytes(), nanos);
     }
   }
 

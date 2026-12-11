@@ -180,28 +180,39 @@ public final class EvaluationService {
    */
   public EvaluationResult evaluate(
       EvaluationInput input, Allowance allowance, @Nullable String callId) {
+    return evaluate(input, allowance, callId, null);
+  }
+
+  /**
+   * Evaluates one call; for a built request with the evidence-set statement that becomes the first
+   * line of {@code limitations} and the deadline the build shares with the resolution (PROJ-11,
+   * AC-19, AC-21).
+   *
+   * @param input the request, files, organisation and {@code decidedAt}
+   * @param allowance the evaluation's share of the byte budget; supplied files are already taken
+   * @param callId the request id of the call, {@code null} for none; never part of the decision
+   * @param evidence the statement and deadline of a built request; {@code null} for a supplied one
+   * @return the decision with request and record, or why there is none
+   * @throws EvaluationCapacityException if the byte budget has no room in time
+   * @throws RuntimeException the policy store's failure ({@code StoreUnavailableException})
+   */
+  public EvaluationResult evaluate(
+      EvaluationInput input,
+      Allowance allowance,
+      @Nullable String callId,
+      @Nullable EvidenceSet evidence) {
     byte[] bytes = input.request();
     Lenient lenient = Lenient.read(bytes);
 
     Instant decidedAt;
-    Instant evaluatedAt = lenient.evaluatedAt();
-    Instant given = input.decidedAt();
-    if (given != null) {
-      if (evaluatedAt != null && given.isBefore(evaluatedAt)) {
-        return new EvaluationResult.DecidedAtBeforeEvaluatedAt();
-      }
-      decidedAt = given;
-    } else {
-      Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
-      if (evaluatedAt != null && evaluatedAt.isAfter(now)) {
-        if (evaluatedAt.isAfter(now.plusSeconds(MAX_SKEW_SECONDS))) {
-          return new EvaluationResult.EvaluatedAtInFuture();
-        }
-        decidedAt = evaluatedAt;
-      } else {
-        decidedAt = now;
+    switch (decidedAt(lenient.evaluatedAt(), input.decidedAt())) {
+      case DecidedAt.At at -> decidedAt = at.decidedAt();
+      case DecidedAt.Refused refused -> {
+        return refused.refusal();
       }
     }
+    String statement = evidence == null ? Evaluator.SUBMITTED_ONLY : evidence.statement();
+    Instant deadline = evidence == null ? null : evidence.deadline();
 
     String requestId = input.requestId();
     ArtifactRef requestRef =
@@ -220,7 +231,7 @@ public final class EvaluationService {
       FitnessDecision decision =
           Evaluator.create(
                   onlyRequest, Set.of(NO_POLICY), definitions.definitions(), limits, identity)
-              .evaluate(requestRef, decisionId, decidedAt);
+              .evaluate(requestRef, decisionId, decidedAt, statement);
       List<UnusedFile> unused = new ArrayList<>();
       for (byte[] file : input.files()) {
         unused.add(new UnusedFile(Digests.sha256(file), file.length));
@@ -238,7 +249,12 @@ public final class EvaluationService {
             request.trustPolicy(), policies.state(input.organisation(), request.trustPolicy()));
     ResolveResult resolution =
         resolver.resolve(
-            input.organisation(), input.files(), PinnedArtifacts.of(request), allowance, callId);
+            input.organisation(),
+            input.files(),
+            PinnedArtifacts.of(request),
+            allowance,
+            callId,
+            deadline);
     if (resolution instanceof ResolveResult.Completed completed) {
       long unusedBytes = 0;
       for (UnusedFile file : completed.record().unusedFiles()) {
@@ -254,7 +270,8 @@ public final class EvaluationService {
           decidedAt,
           authorized,
           policy,
-          completed);
+          completed,
+          statement);
     }
     ResolveResult.Limit limit = ((ResolveResult.ResourceLimit) resolution).limit();
     FitnessDecision decision =
@@ -267,12 +284,57 @@ public final class EvaluationService {
             null,
             List.of(),
             List.of(new DecisionError("RESOURCE_LIMIT", limitMessage(limit))),
-            List.of(Evaluator.SUBMITTED_ONLY, Evaluator.NO_REVOCATION));
+            List.of(statement, Evaluator.NO_REVOCATION));
     return new EvaluationResult.Decided(
         decision,
         requestJson,
         new EvaluationRecord(notChecked(request), policy, List.of(), null),
         0);
+  }
+
+  /**
+   * The {@code decidedAt} of an evaluation, or the refusal of PROJ-7 AC-23 to AC-25: a caller's
+   * {@code decidedAt} must not be earlier than {@code evaluatedAt}; without one, the clock decides,
+   * and an {@code evaluatedAt} more than 60 s after it is refused. A build checks this before it
+   * asks the OFC (PROJ-11, AC-5).
+   *
+   * @param evaluatedAt the request's {@code evaluatedAt}, {@code null} if it has none
+   * @param given the caller's {@code decidedAt}, {@code null} for the clock
+   * @return the time, or the refusal
+   */
+  public DecidedAt decidedAt(@Nullable Instant evaluatedAt, @Nullable Instant given) {
+    if (given != null) {
+      if (evaluatedAt != null && given.isBefore(evaluatedAt)) {
+        return new DecidedAt.Refused(new EvaluationResult.DecidedAtBeforeEvaluatedAt());
+      }
+      return new DecidedAt.At(given);
+    }
+    Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+    if (evaluatedAt != null && evaluatedAt.isAfter(now)) {
+      if (evaluatedAt.isAfter(now.plusSeconds(MAX_SKEW_SECONDS))) {
+        return new DecidedAt.Refused(new EvaluationResult.EvaluatedAtInFuture());
+      }
+      return new DecidedAt.At(evaluatedAt);
+    }
+    return new DecidedAt.At(now);
+  }
+
+  /** The {@code decidedAt} of an evaluation, or why there is none. */
+  public sealed interface DecidedAt {
+    /**
+     * The time of the decision.
+     *
+     * @param decidedAt whole seconds
+     */
+    record At(Instant decidedAt) implements DecidedAt {}
+
+    /**
+     * The evaluation is refused.
+     *
+     * @param refusal {@link EvaluationResult.EvaluatedAtInFuture} or {@link
+     *     EvaluationResult.DecidedAtBeforeEvaluatedAt}
+     */
+    record Refused(EvaluationResult refusal) implements DecidedAt {}
   }
 
   private EvaluationResult decide(
@@ -284,12 +346,13 @@ public final class EvaluationService {
       Instant decidedAt,
       Set<ArtifactRef> authorized,
       PolicyEntry policy,
-      ResolveResult.Completed completed) {
+      ResolveResult.Completed completed,
+      String statement) {
     ResolvedArtifacts artifacts = completed.artifacts();
     ArtifactResolver offline = artifacts.resolverWith(requestRef, bytes);
     FitnessDecision decision =
         Evaluator.create(offline, authorized, definitions.definitions(), limits, identity)
-            .evaluate(requestRef, decisionId, decidedAt);
+            .evaluate(requestRef, decisionId, decidedAt, statement);
 
     List<ReportEntry> reports = notChecked(request);
     FitnessProfile profile = null;
@@ -350,7 +413,7 @@ public final class EvaluationService {
       reports.add(
           switch (entry) {
             case InventoryEntry.Applicable a -> {
-              String id = a.report().credential().id();
+              String id = a.report().id();
               if (accepted.contains(id)) {
                 yield new ReportEntry(a.ref(), ReportStatus.ACCEPTED, List.of(), null);
               }
