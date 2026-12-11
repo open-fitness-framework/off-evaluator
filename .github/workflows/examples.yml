@@ -1,0 +1,69 @@
+# Reproduces the documented decisions of the OFF specification with the OVA built from this
+# checkout (PROJ-14): the six documented requests supplied and built, and the two clinical-trial
+# requests, against off-catalogue's example environment. The pins are in .github/examples.env; the
+# run itself is .github/scripts/run-examples, which also runs locally with Docker. Builds and tests
+# only: nothing is published or deployed. Not a required check (the maintainers decide after the
+# first runs).
+name: examples
+
+on:
+  pull_request:
+    # Skipped when a change touches only documentation (every changed file matches). This
+    # workflow is not a required check, so a workflow-level filter is safe here.
+    paths-ignore:
+      - "docs/**"
+      - "features/**"
+      - "**/*.md"
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A newer push to a PR replaces the running check; runs on main always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  examples:
+    name: specification examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Maven repository and wrapper cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: |
+            maven-${{ runner.os }}-
+
+      - name: Run the specification examples
+        run: .github/scripts/run-examples --summary "$RUNNER_TEMP/examples-summary.md"
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          summary="$RUNNER_TEMP/examples-summary.md"
+          if [ -s "$summary" ]; then
+            cat "$summary" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "No summary (the run did not reach the comparison; see the log)" >>"$GITHUB_STEP_SUMMARY"
+          fi

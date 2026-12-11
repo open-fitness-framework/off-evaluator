@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# Runs the specification examples end to end (PROJ-14): the documented decisions of the OFF
+# specification reproduced by the OVA built from this checkout, against off-catalogue's example
+# environment. Used by .github/workflows/examples.yml and to run it locally with Docker.
+#
+#   .github/scripts/run-examples [--summary <file>] [--keep]
+#
+#   --summary <file>  write the Markdown summary (one row per call) to this file
+#   --keep            leave both environments running and the checkouts in place afterwards
+#
+# Environment (all optional): OFC_EXAMPLES_PORT (port of the example OFC on this host, default
+# 18080; the OVA uses 8080), OVA_EXAMPLES_IMAGE (an OVA image to use instead of building one from
+# this checkout). Needs git, docker with compose v2, curl and a JDK 21 for ./mvnw.
+#
+# Steps: the pins from .github/examples.env; off-catalogue at its tag and the off-specification
+# commit checked out into a temporary folder; off-catalogue's vendored examples must name that
+# commit (otherwise stop, naming both); the example environment started with the pinned image, the
+# OVA image built meanwhile; the loader must exit 0 (otherwise stop with its last log lines); the
+# OVA started with PostgreSQL, `ova migrate` and the 12 example definitions; then the E2E class
+# SpecificationExamplesE2eTest makes the 14 calls and compares them. Nothing is published.
+# Exit code: 0 every call reproduces the specification, 1 a call differs or a step failed,
+# 2 usage error.
+set -euo pipefail
+
+usage() {
+  echo "usage: .github/scripts/run-examples [--summary <file>] [--keep]" >&2
+}
+
+summary=""
+keep=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --summary)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        usage
+        exit 2
+      fi
+      summary=$2
+      shift 2
+      ;;
+    --keep)
+      keep=true
+      shift
+      ;;
+    *)
+      usage
+      exit 2
+      ;;
+  esac
+done
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+# shellcheck source=../examples.env
+. "$root/.github/examples.env"
+
+port=${OFC_EXAMPLES_PORT:-18080}
+if [ "$port" = 8080 ]; then
+  echo "run-examples: OFC_EXAMPLES_PORT must not be 8080, the OVA's port" >&2
+  exit 2
+fi
+if [ -n "$summary" ]; then
+  mkdir -p "$(dirname "$summary")"
+  summary=$(cd "$(dirname "$summary")" && pwd)/$(basename "$summary")
+  : >"$summary"
+fi
+
+log() {
+  echo "run-examples: $*" >&2
+}
+
+# A step that failed before any call: say so on stderr and in the summary, then stop
+fail() {
+  log "$1"
+  if [ -n "$summary" ]; then
+    {
+      echo "## Specification examples (PROJ-14)"
+      echo
+      echo "The run stopped before the comparison: $1"
+    } >>"$summary"
+  fi
+  exit 1
+}
+
+work=$(mktemp -d)
+ofc_dir=$work/off-catalogue
+spec_dir=$work/off-specification
+definitions=$work/definitions
+image=${OVA_EXAMPLES_IMAGE:-ova-examples:local}
+ofc_started=false
+ova_started=false
+
+# The two compose projects, each with the settings its file needs
+ofc() {
+  IMAGE=$OFC_EXAMPLES_IMAGE OFC_EXAMPLES_PORT=$port \
+    docker compose -p ofc-examples -f "$ofc_dir/deploy/compose.examples.yml" "$@"
+}
+ova() {
+  IMAGE=$image OVA_EXAMPLES_DEFINITIONS=$definitions OFC_EXAMPLES_PORT=$port \
+    docker compose -p ova-examples -f "$root/deploy/compose.examples.yml" "$@"
+}
+
+cleanup() {
+  if [ "$keep" = true ]; then
+    log "kept: the environments (docker compose -p ofc-examples / -p ova-examples) and $work"
+    return
+  fi
+  if [ "$ova_started" = true ]; then
+    ova down -v --remove-orphans >/dev/null 2>&1 || true
+  fi
+  if [ "$ofc_started" = true ]; then
+    ofc down -v --remove-orphans >/dev/null 2>&1 || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+# --- AC-6: the pins, checked before anything else ------------------------------------------------
+log "off-catalogue $OFC_EXAMPLES_TAG ($OFC_EXAMPLES_IMAGE), off-specification $OFF_SPECIFICATION_COMMIT"
+git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$OFC_EXAMPLES_TAG" \
+  https://github.com/open-fitness-framework/off-catalogue.git "$ofc_dir" \
+  || fail "cannot check out off-catalogue $OFC_EXAMPLES_TAG"
+source_md=$ofc_dir/vendor/off-specification/SOURCE.md
+[ -f "$source_md" ] || fail "off-catalogue $OFC_EXAMPLES_TAG has no vendor/off-specification/SOURCE.md"
+vendored=$(sed -n 's/^| Commit | `\([0-9a-f]\{40\}\)` |$/\1/p' "$source_md" | head -n 1)
+if [ "$vendored" != "$OFF_SPECIFICATION_COMMIT" ]; then
+  fail "off-catalogue $OFC_EXAMPLES_TAG vendors the examples of off-specification commit ${vendored:-(none found)}, the pins name $OFF_SPECIFICATION_COMMIT; change the pins in .github/examples.env together"
+fi
+
+git init --quiet "$spec_dir"
+git -C "$spec_dir" fetch --quiet --depth 1 \
+  https://github.com/open-fitness-framework/off-specification.git "$OFF_SPECIFICATION_COMMIT" \
+  || fail "cannot fetch off-specification $OFF_SPECIFICATION_COMMIT"
+git -C "$spec_dir" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+examples=$spec_dir/spec/0.3/examples
+
+# --- AC-8: the 12 definitions of the three examples ----------------------------------------------
+mkdir -p "$definitions"
+for file in "$examples"/{appendix-a,inspire-road-network,tree-vitality-orthoimagery}/definitions/*.json; do
+  name=$(basename "$file")
+  [ ! -e "$definitions/$name" ] || fail "two examples have a definition document named $name"
+  cp "$file" "$definitions/$name"
+done
+count=$(find "$definitions" -maxdepth 1 -name '*.json' | wc -l)
+[ "$count" -eq 12 ] || fail "expected 12 definition documents in the three examples, found $count"
+chmod -R a+rX "$definitions"
+
+# --- AC-7: the example environment; the OVA image is built while its loader runs ---------------
+log "starting the example environment on port $port"
+ofc_started=true
+if ! ofc up -d --quiet-pull; then
+  ofc logs --no-color --tail 50 ofc loader >&2 || true
+  fail "the example OFC did not become ready (its last log lines are above)"
+fi
+
+if [ -z "${OVA_EXAMPLES_IMAGE:-}" ]; then
+  log "building the OVA image from $root"
+  docker build --quiet \
+    --build-arg GIT_COMMIT="$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)" \
+    -t "$image" "$root" >/dev/null \
+    || fail "the OVA image could not be built"
+fi
+
+log "waiting for the example loader"
+ofc wait loader >/dev/null || true
+loader=$(ofc ps -a -q loader)
+loader_exit=$([ -n "$loader" ] && docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$loader" || echo "missing")
+if [ "$loader_exit" != "exited 0" ]; then
+  ofc logs --no-color --tail 50 loader >&2 || true
+  fail "the example loader did not exit 0 ($loader_exit; its last log lines are above)"
+fi
+log "the example OFC holds the examples"
+
+# --- AC-8: the OVA with PostgreSQL and ova migrate -----------------------------------------------
+log "starting the OVA"
+ova_started=true
+if ! ova up -d --quiet-pull; then
+  ova logs --no-color --tail 50 >&2 || true
+  fail "the OVA did not start (its last log lines are above)"
+fi
+ready=false
+for _ in $(seq 1 60); do
+  if curl -fsS -o /dev/null http://localhost:8080/livez; then
+    ready=true
+    break
+  fi
+  sleep 2
+done
+if [ "$ready" != true ]; then
+  ova logs --no-color --tail 50 ova >&2 || true
+  fail "the OVA did not answer /livez within 120 s"
+fi
+
+# --- AC-9 to AC-16: the calls ----------------------------------------------------------------
+log "comparing the 14 calls"
+status=0
+BASE_URL=http://localhost:8080 \
+  OVA_EXAMPLES_DIR=$examples \
+  OVA_EXAMPLES_OFC_URL=http://localhost:$port/ \
+  OVA_EXAMPLES_SUMMARY=$summary \
+  "$root/mvnw" -B -f "$root/pom.xml" -pl off-evaluator-e2e -Pe2e verify \
+  -Dtest=SpecificationExamplesE2eTest -Dsurefire.failIfNoSpecifiedTests=false || status=$?
+if [ "$status" -ne 0 ]; then
+  log "a call differs from the specification, or the comparison failed (exit $status)"
+  exit 1
+fi
+log "every call reproduces the specification"

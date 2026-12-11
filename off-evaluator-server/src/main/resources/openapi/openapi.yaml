@@ -1604,6 +1604,12 @@ components:
                 state:
                   type: string
                   enum: [authorized, retired, not-in-store]
+                  description: >-
+                    The pinned policy (`id` and digest as the request pins them) in your
+                    organisation's store, matched by its digest whatever `id` the request pins:
+                    `authorized` (a version with that digest that is not retired), `retired` (only
+                    retired versions with that digest) or `not-in-store` (none of your versions has
+                    that digest).
                 kind:
                   type: string
                   enum: [published, generated]
