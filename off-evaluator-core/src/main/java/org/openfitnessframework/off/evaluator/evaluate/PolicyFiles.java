@@ -18,8 +18,9 @@ import org.openfitnessframework.off.evaluator.resolve.TrustPolicySource;
 /**
  * Authorized trust policies given as files instead of the policy store (PROJ-9): the command line's
  * {@code --policy} files, or a conformance case's authorized policies. A policy is authorized by
- * its exact {@code id} and digest, whatever the organisation; its bytes are the only source of a
- * pinned trust policy. Immutable and thread-safe.
+ * its exact {@code id} and digest, whatever the organisation; {@link #byDigest} authorizes a pinned
+ * policy whose digest is one of the files', whatever its pinned {@code id} (PROJ-14, AC-3). Their
+ * bytes are the only source of a pinned trust policy. Immutable and thread-safe.
  */
 public final class PolicyFiles implements PolicyAuthority, TrustPolicySource {
 
@@ -28,6 +29,7 @@ public final class PolicyFiles implements PolicyAuthority, TrustPolicySource {
 
   private final Set<ArtifactRef> authorized;
   private final Map<ArtifactRef, byte[]> bytes;
+  private final boolean byDigest;
 
   /**
    * Creates the set.
@@ -38,11 +40,29 @@ public final class PolicyFiles implements PolicyAuthority, TrustPolicySource {
    * @throws IllegalArgumentException if bytes are given for a policy that is not authorized
    */
   public PolicyFiles(Set<ArtifactRef> authorized, Map<ArtifactRef, byte[]> bytes) {
+    this(authorized, bytes, false);
+  }
+
+  private PolicyFiles(
+      Set<ArtifactRef> authorized, Map<ArtifactRef, byte[]> bytes, boolean byDigest) {
+    this.byDigest = byDigest;
     this.authorized = Set.copyOf(new LinkedHashSet<>(authorized));
     if (!this.authorized.containsAll(bytes.keySet())) {
       throw new IllegalArgumentException("bytes for a policy that is not authorized");
     }
     this.bytes = Map.copyOf(new LinkedHashMap<>(bytes));
+  }
+
+  /**
+   * Policy files that also authorize a pinned policy by its digest alone, whatever its pinned
+   * {@code id} (PROJ-14, AC-3): for {@code ova evaluate --policy}. The files stay authorized under
+   * their document {@code id}.
+   *
+   * @param files the policies by their document {@code id} and digest, with their bytes
+   * @return the set
+   */
+  public static PolicyFiles byDigest(Map<ArtifactRef, byte[]> files) {
+    return new PolicyFiles(files.keySet(), files, true);
   }
 
   /**
@@ -101,11 +121,27 @@ public final class PolicyFiles implements PolicyAuthority, TrustPolicySource {
 
   @Override
   public PolicyState state(String organisation, ArtifactRef ref) {
-    return authorized.contains(ref) ? PolicyState.AUTHORIZED : PolicyState.NOT_IN_STORE;
+    return matching(ref) != null ? PolicyState.AUTHORIZED : PolicyState.NOT_IN_STORE;
   }
 
   @Override
   public Optional<byte[]> find(@Nullable String organisation, ArtifactRef ref) {
-    return Optional.ofNullable(bytes.get(ref));
+    ArtifactRef file = matching(ref);
+    return file == null ? Optional.empty() : Optional.ofNullable(bytes.get(file));
+  }
+
+  /** The authorized reference a pinned one stands for, or {@code null}. */
+  private @Nullable ArtifactRef matching(ArtifactRef ref) {
+    if (authorized.contains(ref)) {
+      return ref;
+    }
+    if (byDigest) {
+      for (ArtifactRef file : authorized) {
+        if (file.digest().equals(ref.digest())) {
+          return file;
+        }
+      }
+    }
+    return null;
   }
 }

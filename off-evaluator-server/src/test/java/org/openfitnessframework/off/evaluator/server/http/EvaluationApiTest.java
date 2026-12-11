@@ -394,6 +394,88 @@ class EvaluationApiTest {
         .isEqualTo("missing");
   }
 
+  /** PROJ-14, AC-1, AC-2, AC-4, EC-5, EC-6: a policy pinned by a location id, by digest. */
+  @Test
+  void aPolicyPinnedByALocationIsMatchedByDigestWithinTheOrganisation() {
+    String org = org();
+    String other = org();
+    publish(org, appendix.policy);
+    publish(other, appendix.policy);
+    byte[] report = appendix.report("https://validator.example/reports/r1");
+    ArtifactRef reportRef = Appendix.ref("https://validator.example/reports/r1.jwt", report);
+    ArtifactRef byLocation =
+        new ArtifactRef(Appendix.POLICY_ID + "/3.json", appendix.policyRef().digest());
+    byte[] byId = appendix.request(appendix.policyRef(), List.of(reportRef));
+    byte[] byLoc = appendix.request(byLocation, List.of(reportRef));
+
+    JsonNode expected =
+        postMultipart(
+                evaluator(org),
+                "?decidedAt=2026-11-28T12:00:05Z",
+                multipart("request", byId, "file", appendix.profile, "file", report))
+            .json();
+    for (String caller : List.of(org, other)) {
+      ApiHarness.Answer answer =
+          postMultipart(
+              evaluator(caller),
+              "?decidedAt=2026-11-28T12:00:05Z",
+              multipart("request", byLoc, "file", appendix.profile, "file", report));
+      assertThat(answer.status()).isEqualTo(200);
+      JsonNode decision = answer.json().path("decision");
+      assertThat(decision.path("result").asString()).isEqualTo("FIT");
+      assertThat(decision.path("requirementResults"))
+          .isEqualTo(expected.path("decision").path("requirementResults"));
+      assertThat(decision.path("limitations"))
+          .isEqualTo(expected.path("decision").path("limitations"));
+      JsonNode policy = answer.json().path("record").path("trustPolicy");
+      assertThat(policy.path("id").asString()).isEqualTo(byLocation.id());
+      assertThat(policy.path("digest").path("value").asString())
+          .isEqualTo(byLocation.digest().value());
+      assertThat(policy.path("state").asString()).isEqualTo("authorized");
+      JsonNode resolved = answer.json().path("record").path("resolution").path("artifacts").get(1);
+      assertThat(resolved.path("source").asString()).isEqualTo("policy-store");
+      assertThat(resolved.path("id").asString()).isEqualTo(byLocation.id());
+    }
+
+    // AC-4: bytes only another organisation holds are not in store, as unknown bytes
+    byte[] onlyOther = appendix.policyVersion("7");
+    publish(other, onlyOther);
+    byte[] foreign =
+        appendix.request(
+            new ArtifactRef(Appendix.POLICY_ID + "/7.json", Appendix.sha(onlyOther)), List.of());
+    byte[] unknown =
+        appendix.request(
+            new ArtifactRef(Appendix.POLICY_ID + "/8.json", Appendix.sha(ascii("none"))),
+            List.of());
+    JsonNode foreignAnswer =
+        api.post(EVALUATIONS, EVALUATIONS, evaluator(org), "application/json", foreign).json();
+    JsonNode unknownAnswer =
+        api.post(EVALUATIONS, EVALUATIONS, evaluator(org), "application/json", unknown).json();
+    for (JsonNode answer : List.of(foreignAnswer, unknownAnswer)) {
+      assertThat(answer.path("decision").path("errors").toString()).contains("POLICY_UNAVAILABLE");
+      assertThat(answer.path("record").path("trustPolicy").path("state").asString())
+          .isEqualTo("not-in-store");
+      assertThat(answer.path("record").path("trustPolicy").has("kind")).isFalse();
+    }
+    // the same codes; the messages name only what the caller pinned
+    assertThat(foreignAnswer.path("decision").path("errors").findValuesAsString("code"))
+        .isEqualTo(unknownAnswer.path("decision").path("errors").findValuesAsString("code"));
+    assertThat(foreignAnswer.toString()).doesNotContain(other);
+
+    // EC-5: retired only
+    api.post(
+        "/v1/policies/sha256/{hex}/retire",
+        "/v1/policies/sha256/" + Appendix.sha(onlyOther).value() + "/retire",
+        token(other, List.of("ova:policy-admin")),
+        null,
+        null);
+    JsonNode retired =
+        api.post(EVALUATIONS, EVALUATIONS, evaluator(other), "application/json", foreign).json();
+    assertThat(retired.path("decision").path("errors").toString()).contains("POLICY_UNAVAILABLE");
+    assertThat(retired.path("record").path("trustPolicy").path("state").asString())
+        .isEqualTo("retired");
+  }
+
   @Test
   void retiredPolicyAndBytesThatAreNotJson() {
     String org = org();

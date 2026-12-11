@@ -89,7 +89,9 @@ final class EvaluateCommand implements Callable<Integer> {
       names = "--policy",
       required = true,
       paramLabel = "<file>",
-      description = "Authorize this trust policy file (repeat for more; the assessors you trust).")
+      description =
+          "Authorize this trust policy file (repeat for more; the assessors you trust). A request"
+              + " that pins the file's digest is authorized, whatever id it pins.")
   List<Path> policies = new ArrayList<>();
 
   @Option(
@@ -227,7 +229,8 @@ final class EvaluateCommand implements Callable<Integer> {
                 "--policy " + file + ": not a trust policy: " + String.join(", ", invalid.codes()));
       }
     }
-    return new PolicyFiles(authorized.keySet(), authorized);
+    // PROJ-14, AC-3: a pinned policy is matched by the digest of a file, whatever its pinned id
+    return PolicyFiles.byDigest(authorized);
   }
 
   private static byte[] read(Path file, String option) {
