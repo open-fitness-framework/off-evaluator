@@ -24,6 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.canon.Digests;
@@ -283,7 +284,32 @@ public final class Resolver {
       PinnedArtifacts pinned,
       Allowance allowance,
       @Nullable String requestId) {
-    Instant deadline = clock.instant().plus(settings.deadline());
+    return resolve(organisation, supplied, pinned, allowance, requestId, null);
+  }
+
+  /**
+   * Resolves every pinned artifact as {@link #resolve(String, List, PinnedArtifacts, Allowance,
+   * String)}, with a deadline set by the caller: a build shares one deadline between its discovery
+   * and the resolution (PROJ-11, AC-19).
+   *
+   * @param organisation the caller's organisation, for the trust policy; {@code null} if none
+   * @param supplied files the caller supplied, matched by the SHA-256 the OVA computes
+   * @param pinned the pinned artifacts
+   * @param allowance the evaluation's allowance
+   * @param requestId the request id, {@code null} for none
+   * @param deadlineAt when the resolution ends with {@code RESOURCE_LIMIT}; {@code null} for {@code
+   *     OVA_RESOLVE_DEADLINE} from now
+   * @return the verified bytes and the record, or the limit that ended the resolution
+   * @throws RuntimeException the trust policy source's or the allowance's failure
+   */
+  public ResolveResult resolve(
+      @Nullable String organisation,
+      List<byte[]> supplied,
+      PinnedArtifacts pinned,
+      Allowance allowance,
+      @Nullable String requestId,
+      @Nullable Instant deadlineAt) {
+    Instant deadline = deadlineAt == null ? clock.instant().plus(settings.deadline()) : deadlineAt;
     SuppliedFiles files = new SuppliedFiles(supplied);
     List<Key> order = new ArrayList<>();
     order.add(new Key(Role.PROFILE, pinned.profile()));
@@ -348,6 +374,94 @@ public final class Resolver {
       // cancels open fetches; their late answers are never read
       executor.shutdownNow();
     }
+  }
+
+  /**
+   * Resolves one profile by itself, before a request exists (PROJ-11, AC-10): the cache, the OFC,
+   * the mirrors and the {@code id} location, as for a profile a request pins. The bytes it returns
+   * stay taken from the allowance; the caller gives them back.
+   *
+   * @param ref the profile
+   * @param allowance the build's allowance
+   * @param requestId the request id, {@code null} for none
+   * @param deadline when the lookup ends unfinished
+   * @return the verified bytes, or every source asked and its answer, or the deadline passed
+   * @throws RuntimeException the allowance's failure
+   */
+  public Single resolveProfile(
+      ArtifactRef ref, Allowance allowance, @Nullable String requestId, Instant deadline) {
+    Task task = new Task(false, ref);
+    SuppliedFiles none = new SuppliedFiles(List.of());
+    Semaphore evaluationPermits = new Semaphore(FETCHES_PER_EVALUATION, true);
+    TotalGuard guard = new TotalGuard(allowance, maxTotalBytes + RESERVE_SLACK);
+    ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    try {
+      Future<Walk> future =
+          executor.submit(
+              LogContext.with(
+                  requestId, () -> walk(task, null, none, evaluationPermits, guard, requestId)));
+      while (true) {
+        if (!clock.instant().isBefore(deadline)) {
+          return new Single.DeadlinePassed();
+        }
+        Walk walk;
+        try {
+          walk = future.get(POLL_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+          continue;
+        } catch (ExecutionException e) {
+          if (e.getCause() instanceof RuntimeException runtime) {
+            throw runtime;
+          }
+          if (e.getCause() instanceof Error error) {
+            throw error;
+          }
+          throw new IllegalStateException("resolution failed", e.getCause());
+        }
+        byte[] bytes = walk.bytes();
+        if (bytes == null) {
+          return new Single.Missing(walk.asked());
+        }
+        if (!walk.counted()) {
+          guard.held(bytes.length);
+        }
+        return new Single.Resolved(bytes);
+      }
+    } catch (TotalGuard.Exceeded e) {
+      return new Single.Missing(List.of(new AskedSource(OFC, new Answer.TooLarge())));
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return new Single.DeadlinePassed();
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  /** The end of {@link #resolveProfile}. */
+  public sealed interface Single {
+    /**
+     * The verified bytes.
+     *
+     * @param bytes the bytes
+     */
+    // the bytes are handed on unchanged
+    @SuppressWarnings("ArrayRecordComponent")
+    record Resolved(byte[] bytes) implements Single {}
+
+    /**
+     * No source had the bytes.
+     *
+     * @param asked every source asked, in order, with its answer
+     */
+    record Missing(List<AskedSource> asked) implements Single {
+      /** Copies the list. */
+      public Missing {
+        asked = List.copyOf(asked);
+      }
+    }
+
+    /** The deadline passed first. */
+    record DeadlinePassed() implements Single {}
   }
 
   private static Walk result(Future<Walk> done) {
