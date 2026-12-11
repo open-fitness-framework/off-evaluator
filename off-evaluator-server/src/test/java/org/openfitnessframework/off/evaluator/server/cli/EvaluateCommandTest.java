@@ -474,7 +474,7 @@ class EvaluateCommandTest {
     assertThat(ova.execute("--help")).isZero();
     assertThat(top.toString())
         .contains("evaluate")
-        .contains("  4   ova evaluate --fail-unless-fit");
+        .contains("  4   ova evaluate and ova build-and-evaluate --fail-unless-fit");
   }
 
   @Test

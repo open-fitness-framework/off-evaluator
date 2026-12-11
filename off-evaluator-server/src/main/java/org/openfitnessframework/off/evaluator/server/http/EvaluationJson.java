@@ -4,9 +4,11 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.canon.Jcs;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.Digest;
+import org.openfitnessframework.off.evaluator.build.DiscoveryRecord;
 import org.openfitnessframework.off.evaluator.definition.SupportedSet;
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationRecord;
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationResult;
@@ -44,9 +46,26 @@ public final class EvaluationJson {
    * @return the JSON bytes
    */
   public static byte[] answer(EvaluationResult.Decided decided) {
+    return answer(decided, null);
+  }
+
+  /**
+   * The answer of a build (PROJ-11, AC-22 to AC-24): as {@link #answer(EvaluationResult.Decided)},
+   * with {@code discovery} in the record.
+   *
+   * @param decided the evaluation's end
+   * @param discovery what the search found; {@code null} for a supplied request
+   * @return the JSON bytes
+   */
+  public static byte[] answer(
+      EvaluationResult.Decided decided, @Nullable DiscoveryRecord discovery) {
     byte[] decision = Jcs.write(decided.decision()).value();
     byte[] request = decided.requestJson();
-    byte[] record = Responses.JSON.writeValueAsBytes(record(decided.record()));
+    ObjectNode recordNode = record(decided.record());
+    if (discovery != null) {
+      recordNode.set("discovery", BuildJson.discovery(discovery));
+    }
+    byte[] record = Responses.JSON.writeValueAsBytes(recordNode);
     ByteArrayOutputStream out =
         new ByteArrayOutputStream(
             decision.length + (request == null ? 4 : request.length) + record.length + 40);
@@ -135,7 +154,7 @@ public final class EvaluationJson {
     return node;
   }
 
-  private static ObjectNode asked(AskedSource source) {
+  static ObjectNode asked(AskedSource source) {
     ObjectNode node = Responses.JSON.createObjectNode();
     node.put("source", source.source());
     Answer answer = source.answer();
@@ -171,14 +190,14 @@ public final class EvaluationJson {
     return node;
   }
 
-  private static ObjectNode ref(ArtifactRef ref) {
+  static ObjectNode ref(ArtifactRef ref) {
     ObjectNode node = Responses.JSON.createObjectNode();
     node.put("id", ref.id());
     node.set("digest", digest(ref.digest()));
     return node;
   }
 
-  private static ObjectNode digest(Digest digest) {
+  static ObjectNode digest(Digest digest) {
     ObjectNode node = Responses.JSON.createObjectNode();
     node.put("algorithm", digest.algorithm());
     node.put("value", digest.value());

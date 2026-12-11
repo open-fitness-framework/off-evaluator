@@ -584,6 +584,110 @@ paths:
           $ref: "#/components/responses/EvaluationTime"
         "503":
           $ref: "#/components/responses/EvaluationUnavailable"
+  /v1/evaluations:build:
+    post:
+      operationId: buildAndEvaluate
+      summary: Build a request from the OFF Catalogue and get a fitness decision
+      description: >-
+        Builds an EvaluationRequest through the OFF Catalogue's search and evaluates it for your
+        organisation, as `POST /v1/evaluations` evaluates a supplied request. Needs `ova:evaluate`.
+        Name the snapshot (`subject`), the profile (`profile` with `id` and `digest`, or a
+        `purpose`, which must be served by exactly one listed profile version; the OVA never
+        chooses one) and your organisation's trust policy (`trustPolicy` with `id`, for its newest
+        version that is not retired, or `id` and `digest` for one version). The OVA reads every
+        page of the catalogue's report search for `subject.assetId` with withdrawn reports
+        included, pins every listed report whose `validFrom` is at or before `evaluatedAt`
+        (negative, withdrawn, expired and equivocating ones too), by the catalogue's byte URL and
+        listed digest, sorted by digest, and evaluates the request. The first line of
+        `limitations` states the discovery. The answer holds the built request (its JCS bytes are
+        what the decision pins) and the record with `discovery`; post the request to
+        `POST /v1/evaluations` to evaluate exactly the same evidence again. Any failure of the
+        catalogue during the search answers 503 OFC_UNAVAILABLE: a build never evaluates a partial
+        set. More than 10,000 reports stops the search, and the decision is the evaluation error
+        RESOURCE_LIMIT. The OVA stores no request, decision or record.
+      tags: [Evaluation]
+      parameters:
+        - name: decidedAt
+          in: query
+          required: false
+          description: >-
+            The decision's `decidedAt`, a timestamp `YYYY-MM-DDTHH:MM:SSZ`, at most once; not
+            earlier than `evaluatedAt`. Without it, the OVA's clock in whole seconds (the
+            `evaluatedAt` when that is at most 60 seconds later).
+          schema:
+            type: string
+      requestBody:
+        required: true
+        description: >-
+          The build, at most 1 MiB, sent as `application/json` (parameters such as
+          `charset=utf-8` allowed).
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BuildBody"
+      responses:
+        "200":
+          description: >-
+            A decision (also an evaluation error), the built request and the record with
+            `discovery`.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BuildAnswer"
+        "400":
+          $ref: "#/components/responses/EvaluationBadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationFailed"
+        "403":
+          $ref: "#/components/responses/RoleMissing"
+        "413":
+          description: "REQUEST_TOO_LARGE: the body is larger than 1 MiB."
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          description: >-
+            No request could be built, no decision: BUILD_INVALID (`violations`: every issue of
+            the body, the profile, prefixed `/profile`, or the built request, each with its JSON
+            pointer and code), EVALUATED_AT_IN_FUTURE, DECIDED_AT_BEFORE_EVALUATED_AT,
+            POLICY_NOT_FOUND (your organisation has no such version, or by `id` alone no version
+            that is not retired; nothing is said about other organisations), POLICY_RETIRED,
+            PROFILE_NOT_FOUND (`sources`: each source asked for the profile and its answer, also
+            named in `detail`; empty when the catalogue lists no profile for the purpose) or
+            PROFILE_AMBIGUOUS (`versions`: every listed profile version, sorted by `id`, then
+            digest value).
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "503":
+          description: >-
+            No decision: GATEWAY_NOT_CONFIGURED, OFC_NOT_CONFIGURED (no `OVA_OFC_BASE_URL`, no
+            `Retry-After`), or with `Retry-After` GATEWAY_JWKS_UNAVAILABLE, STORE_UNAVAILABLE,
+            EVALUATION_CAPACITY or OFC_UNAVAILABLE (the catalogue could not be searched
+            completely: no connection, a timeout, a status other than 200, a redirect, an invalid
+            or too large page, or the deadline passed during the search).
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 tags:
   - name: Operations
     description: Probes and the API description; public, no sign-in.
@@ -1182,6 +1286,111 @@ components:
             file.
         record:
           $ref: "#/components/schemas/EvaluationRecord"
+    BuildBody:
+      type: object
+      description: >-
+        A build. Exactly one of `profile` and `purpose`. Any other member is refused
+        (BUILD_INVALID), so that typos are not ignored.
+      required: [subject, trustPolicy]
+      additionalProperties: false
+      properties:
+        subject:
+          type: object
+          description: >-
+            The asset binding of the snapshot (OFF §4.4); `assetId` at most 2048 characters. The
+            catalogue is searched by `assetId`.
+        profile:
+          $ref: "#/components/schemas/ArtifactRef"
+        purpose:
+          type: string
+          description: An absolute URI; the catalogue must list exactly one profile version for it.
+        trustPolicy:
+          type: object
+          required: [id]
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+            digest:
+              $ref: "#/components/schemas/Digest"
+        scope:
+          type: object
+          description: "Default `{\"kind\": \"whole\"}`; any other kind is passed on for the evaluation."
+          required: [kind]
+          properties:
+            kind:
+              type: string
+        evaluatedAt:
+          type: string
+          description: A timestamp `YYYY-MM-DDTHH:MM:SSZ`; default the OVA's clock in whole seconds.
+        id:
+          type: string
+          description: The request's `id`, an absolute URI; default a fresh `urn:uuid:` (version 4).
+    BuildAnswer:
+      type: object
+      required: [decision, request, record]
+      additionalProperties: false
+      properties:
+        decision:
+          $ref: "#/components/schemas/FitnessDecision"
+        request:
+          type: object
+          description: >-
+            The built EvaluationRequest. Its JCS bytes (RFC 8785) are the bytes the decision pins
+            by `decision.request`.
+        record:
+          allOf:
+            - $ref: "#/components/schemas/EvaluationRecord"
+            - required: [discovery]
+    Discovery:
+      type: object
+      description: What the build searched and found. No catalogue URL.
+      required: [profile, reports]
+      additionalProperties: false
+      properties:
+        profile:
+          type: object
+          required: [by]
+          additionalProperties: false
+          properties:
+            by:
+              type: string
+              enum: [pinned, purpose]
+            purpose:
+              type: string
+        reports:
+          type: object
+          required: [assetId, withdrawn, searchedAt, pages, listed, pinned, notYetValid, withdrawnPinned, stopped]
+          additionalProperties: false
+          properties:
+            assetId:
+              type: string
+            withdrawn:
+              type: string
+              const: include
+            searchedAt:
+              type: string
+              description: When the first report page was asked, whole seconds.
+            pages:
+              type: integer
+              minimum: 0
+            listed:
+              type: integer
+              minimum: 0
+            pinned:
+              type: integer
+              minimum: 0
+            notYetValid:
+              type: integer
+              minimum: 0
+              description: Listed reports left out because their `validFrom` is after `evaluatedAt`.
+            withdrawnPinned:
+              type: integer
+              minimum: 0
+              description: Pinned reports the catalogue lists as withdrawn.
+            stopped:
+              type: boolean
+              description: Whether the search stopped after more than 10,000 reports.
     FitnessDecision:
       type: object
       description: >-
@@ -1248,6 +1457,8 @@ components:
       required: [reports, trustPolicy, definitions, resolution]
       additionalProperties: false
       properties:
+        discovery:
+          $ref: "#/components/schemas/Discovery"
         reports:
           type: array
           description: >-
@@ -1593,6 +1804,12 @@ components:
         - DRAFT_FAILED
         - STORE_UNAVAILABLE
         - INTERNAL_ERROR
+        - BUILD_INVALID
+        - OFC_NOT_CONFIGURED
+        - OFC_UNAVAILABLE
+        - POLICY_RETIRED
+        - PROFILE_NOT_FOUND
+        - PROFILE_AMBIGUOUS
     Problem:
       type: object
       description: Problem details (RFC 9457). Never contains a token, request body or policy content.
@@ -1620,7 +1837,9 @@ components:
         violations:
           type: array
           description: >-
-            POLICY_INVALID and DRAFT_REQUEST_INVALID only, every violation. For
+            POLICY_INVALID, DRAFT_REQUEST_INVALID and BUILD_INVALID only, every violation. For
+            BUILD_INVALID the code is one of MISSING_MEMBER, CONFLICTING_MEMBER, UNKNOWN_MEMBER,
+            WRONG_JSON_TYPE, INVALID_URI, INVALID_VALUE, TOO_LONG or off-core's violation code. For
             DRAFT_REQUEST_INVALID the code is one of INVALID_JSON, WRONG_TYPE, MISSING_MEMBER,
             UNKNOWN_MEMBER, INVALID_VALUE, INVALID_URI, URL_NOT_ALLOWED, DUPLICATE_ISSUER,
             DUPLICATE_KID, BASE_REQUIRED, URL_WITHOUT_JWKS, KIDS_WITH_BASE, or off-core's violation
@@ -1628,6 +1847,42 @@ components:
             EMPTY_ARRAY, INVALID_ENUM_VALUE).
           items:
             $ref: "#/components/schemas/Violation"
+        sources:
+          type: array
+          description: PROFILE_NOT_FOUND only, each source asked for the profile and its answer.
+          items:
+            type: object
+            required: [source, answer]
+            additionalProperties: false
+            properties:
+              source:
+                type: string
+              answer:
+                type: string
+                enum: [not-found, deleted, other-bytes, too-large, unavailable]
+              deletedAt:
+                type: string
+              reason:
+                type: string
+              cause:
+                type: string
+                enum: [timeout, connection, refused, status]
+              status:
+                type: integer
+        versions:
+          type: array
+          description: PROFILE_AMBIGUOUS only, every profile version listed for the purpose.
+          items:
+            type: object
+            required: [id, version, digest]
+            additionalProperties: false
+            properties:
+              id:
+                type: string
+              version:
+                type: string
+              digest:
+                $ref: "#/components/schemas/Digest"
         issues:
           type: array
           description: DRAFT_FAILED only, every issue of every issuer.
