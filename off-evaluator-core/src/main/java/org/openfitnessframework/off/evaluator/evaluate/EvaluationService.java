@@ -20,11 +20,8 @@ import org.jspecify.annotations.Nullable;
 import org.openfitnessframework.off.core.Validation;
 import org.openfitnessframework.off.core.canon.Digests;
 import org.openfitnessframework.off.core.eval.EvaluationLimits;
-import org.openfitnessframework.off.core.eval.EvaluationPreparation;
 import org.openfitnessframework.off.core.eval.Evaluator;
 import org.openfitnessframework.off.core.eval.InventoryEntry;
-import org.openfitnessframework.off.core.eval.PreparationResult;
-import org.openfitnessframework.off.core.eval.PreparedEvaluation;
 import org.openfitnessframework.off.core.eval.ReportReason;
 import org.openfitnessframework.off.core.json.JsonObject;
 import org.openfitnessframework.off.core.json.JsonString;
@@ -348,24 +345,18 @@ public final class EvaluationService {
       String statement) {
     ResolvedArtifacts artifacts = completed.artifacts();
     ArtifactResolver offline = artifacts.resolverWith(requestRef, bytes);
-    FitnessDecision decision =
+    // one pass: off-core resolves, verifies and parses every distinct report once (PROJ-17, AC-1)
+    var evaluated =
         Evaluator.create(offline, authorized, definitions.definitions(), limits, identity)
-            .evaluate(requestRef, decisionId, decidedAt, statement);
-
-    List<ReportEntry> reports = notChecked(request);
-    FitnessProfile profile = null;
-    if (decision.evaluationStatus() == EvaluationStatus.COMPLETED) {
-      PreparationResult prepared =
-          EvaluationPreparation.prepare(
-              request, offline, authorized, definitions.definitions(), limits);
-      if (prepared instanceof PreparedEvaluation p) {
-        reports = reports(p.inventory(), decision);
-        profile = p.profile();
-      }
-    }
-    if (profile == null) {
-      profile = profile(artifacts, request.profile());
-    }
+            .evaluateWithInventory(requestRef, decisionId, decidedAt, statement);
+    FitnessDecision decision = evaluated.decision();
+    // an error decision has no inventory
+    List<ReportEntry> reports =
+        evaluated
+            .inventory()
+            .map(inventory -> reports(inventory, decision))
+            .orElseGet(() -> notChecked(request));
+    FitnessProfile profile = profile(artifacts, request.profile());
     return new EvaluationResult.Decided(
         decision,
         requestJson,
