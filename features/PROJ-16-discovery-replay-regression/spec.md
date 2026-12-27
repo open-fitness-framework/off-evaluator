@@ -22,7 +22,7 @@
 ## Acceptance Criteria
 
 - [ ] AC-1: Given a stable Catalogue fixture spanning at least two report pages with eligible reports on each page, a report whose `validFrom` is later than `evaluatedAt`, and a repeated listing for the same report digest, when the OVA builds a request, then the test compares the whole ordered `reportResources` array against the expected `id` and `digest` pairs derived from the fixture. Every distinct eligible digest is represented once, in digest order, with the artifact URL required by PROJ-11 AC-15. Given the same reports in a different listing order, the resulting JCS request bytes are the same.
-- [ ] AC-2: Given a signed, matching negative report listed after the first page and a fixture whose expected result is `NOT_FIT` with that report or `FIT` when only that report is absent, when the OVA builds each request through `POST /v1/evaluations:build`, then both results match those independently expected values. The negative report is pinned and its payload ID is present in the expected requirement trace for the `NOT_FIT` decision.
+- [ ] AC-2: Given a signed, matching negative report listed after the first page and a fixture whose expected result is `NOT_ASSESSABLE` with that report and `FIT` when only that report is absent, when the OVA builds each request through `POST /v1/evaluations:build`, then both results match those independently expected values. With the report, the negative report is pinned, the affected requirement has the outcome `CONFLICT` with the reason `CONFLICTING_EVIDENCE`, and its `acceptedTrace` contains the negative report's payload ID with the predicate result `FAIL`.
 - [ ] AC-3: Given the complete multi-page build from AC-2, when the same organisation posts the returned request serialized with JCS to `POST /v1/evaluations` with the same Catalogue content, policy store, evaluator identity and supported definitions, then the entire `decision` JSON matches after excluding only `id`, `decidedAt` and the first line of `limitations` as in PROJ-11 AC-25. The replay has the submitted-only first line. The equality includes the pinned request reference, requirement results, traces, errors and all other limitations.
 - [ ] AC-4: Given the test harness omits the eligible later-page pin while leaving the page traversal intact, when the exact-pin regression runs, then the assertion fails on the missing pair. Given a change only to a trace entry in the replayed decision, when the replay comparison runs, then it fails even though the top-level result is equal. Record both checks in the factory QA report.
 
@@ -51,6 +51,9 @@
   - Rejected: comparing counts and scalar outcomes alone, because those checks can pass with the wrong pins or changed traces.
 - **Test the multi-page build and replay through HTTP** (2026-12-27). The test covers the public transition from discovered evidence to an independently supplied request.
   - Rejected: testing the pagination outcome separately from a single-page HTTP replay, because that omits direct replay coverage of later-page evidence.
+- **The later-page negative report turns `FIT` into `NOT_ASSESSABLE`** (2026-12-27, #79). `FIT` needs passing evidence for every requirement, so a trusted negative report added to it gives `CONFLICT` (OFF 0.3 Section 10.4), never `NOT_FIT`. The pair shows that a missed later page would wrongly give `FIT`.
+  - Rejected: `NOT_ASSESSABLE` without and `NOT_FIT` with the report as the only evidence for its requirement, because a missed page would then not show as a false `FIT`.
+  - Rejected: `FIT` and `NOT_FIT` from fixtures that differ in more than the negative report, because the test would not isolate its effect.
 
 ## Accepted cost drivers
 
