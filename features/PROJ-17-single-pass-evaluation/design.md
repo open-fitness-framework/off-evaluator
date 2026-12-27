@@ -53,3 +53,8 @@ At the load from the spec (1,000 supplied reports of about 2 KiB):
 - **Decision:** a distinct report is a distinct pinned reference (`id` and digest), as off-core counts it | **Simpler alternative:** count by bytes only | **Why not enough:** the same bytes under two ids are two references to off-core, and changing off-core is out of scope (2026-12-27)
 - **Decision:** counting cryptography provider in the test | **Simpler alternative:** a package-private hook around the resolver | **Why not enough:** it adds product code for a test and would count lookups only, not verification and parsing (2026-12-27)
 - **Decision:** read the profile again from its bytes | **Simpler alternative:** none simpler; keeping the preparation call for the profile alone | **Why not enough:** it would prepare every report a second time (2026-12-27)
+
+## Implementation
+- As planned. `EvaluationService` makes one off-core call; its public methods and the record are unchanged.
+- Tests: `PreparationCounter` (the counting provider) and `SinglePassEvaluationTest`, plus one built evaluation in `RequestBuilderTest`. The counting tests fail on the previous code.
+- No deviations.

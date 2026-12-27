@@ -11,6 +11,7 @@ import java.security.interfaces.ECPublicKey;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 import org.openfitnessframework.off.core.canon.Digests;
 import org.openfitnessframework.off.core.jose.ReportSigner;
 import org.openfitnessframework.off.core.jose.SoftwareSigner;
@@ -90,6 +91,23 @@ public final class Appendix {
       // another issuer, which the policy does not name
       json = json.replace("\"issuer\": \"" + ISSUER + "\"", "\"issuer\": \"" + STRANGER + "\"");
     }
+    FitnessReportCredential credential =
+        FitnessReportCredential.read(json.getBytes(StandardCharsets.UTF_8)).value();
+    return ReportSigner.sign(credential, KID, signer);
+  }
+
+  /**
+   * The Appendix A report with another {@code id} and an edited text, signed by the trusted key.
+   *
+   * @param id the payload {@code id}
+   * @param edit changes the credential's JSON text
+   * @return the JWS bytes
+   */
+  public byte[] report(String id, UnaryOperator<String> edit) {
+    String json =
+        edit.apply(
+            text(resource("report.credential.json"))
+                .replace("https://validator.example/reports/2026-0042", id));
     FitnessReportCredential credential =
         FitnessReportCredential.read(json.getBytes(StandardCharsets.UTF_8)).value();
     return ReportSigner.sign(credential, KID, signer);

@@ -37,6 +37,7 @@ import org.openfitnessframework.off.evaluator.evaluate.EvaluationRecord;
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationResult;
 import org.openfitnessframework.off.evaluator.evaluate.EvaluationService;
 import org.openfitnessframework.off.evaluator.evaluate.PolicyFiles;
+import org.openfitnessframework.off.evaluator.evaluate.PreparationCounter;
 import org.openfitnessframework.off.evaluator.fetch.Allowance;
 import org.openfitnessframework.off.evaluator.fetch.FetchLocation;
 import org.openfitnessframework.off.evaluator.fetch.FetchRules;
@@ -236,6 +237,28 @@ class RequestBuilderTest {
     assertThat(ofc.targets).contains(search);
     assertThat(ofc.requestIds.get(search)).isEqualTo("req-1");
     assertThat(searches).containsExactly("reports:ok");
+  }
+
+  // PROJ-17, AC-1, EC-3: a build prepares each report once and keeps its discovery statement
+  @Test
+  void proj17ABuiltEvaluationPreparesEachReportOnce() throws Exception {
+    byte[] first = appendix.report("https://validator.example/reports/1");
+    byte[] second = appendix.report("https://validator.example/reports/2");
+    ofc.listReport(first, "2026-11-02T10:00:00Z", null);
+    ofc.listReport(second, "2026-11-02T10:00:00Z", null);
+
+    try (PreparationCounter counter = new PreparationCounter()) {
+      BuildOutcome.Decided decided = decided(build(builder(), body(pinnedProfile(), "")));
+
+      assertThat(counter.work(first)).isEqualTo(new PreparationCounter.Work(1, 1, 1));
+      assertThat(counter.work(second)).isEqualTo(new PreparationCounter.Work(1, 1, 1));
+      assertThat(decided.decided().record().reports())
+          .extracting(EvaluationRecord.ReportEntry::status)
+          .containsExactly(
+              EvaluationRecord.ReportStatus.ACCEPTED, EvaluationRecord.ReportStatus.ACCEPTED);
+      assertThat(decided.decided().decision().limitations().getFirst())
+          .startsWith("Evidence set discovered by the evaluator:");
+    }
   }
 
   @Test
