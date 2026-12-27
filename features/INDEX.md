@@ -2,7 +2,7 @@
 
 > Central overview. `/init` created the feature map, `/write-spec` writes the specs, the factory maintains the status.
 
-Next free ID: PROJ-16
+Next free ID: PROJ-18
 
 | ID | Feature | Type | Status | Folder |
 |----|---------|------|--------|--------|
@@ -21,16 +21,19 @@ Next free ID: PROJ-16
 | PROJ-13 | Application observability: JSON log lines with `X-Request-Id` (taken over or generated, forwarded to the OFC only) and an event catalogue in resources that a test enforces, `sub` only on policy changes, stack frames without messages, Prometheus metrics on a management port (off by default), idle RSS at most 256 MiB tested | Product | Done | [PROJ-13-observability](PROJ-13-observability/) |
 | PROJ-14 | Specification examples end to end: a non-required CI workflow `examples` against off-catalogue v0.1.1's example environment (examples of off-specification `6caf96d`, two pinned checkouts, nothing copied): the six documented requests through `POST /v1/evaluations` and `POST /v1/evaluations:build`, compared with the expected decisions, the clinical-trial requests as `UNSUPPORTED_EXTENSION`; a pinned trust policy matched by digest within the organisation (amends PROJ-7, PROJ-9) | Product | Done | [PROJ-14-specification-examples](PROJ-14-specification-examples/) |
 | PROJ-15 | Policy CLI: `ova policy validate` and `diff` offline, `draft` and `publish` through a running OVA's API (`--api`, `--token-file`), split off from PROJ-9 | Product | Done | [PROJ-15-policy-cli](PROJ-15-policy-cli/) |
+| PROJ-16 | Verify complete discovery and replay | Product | Roadmap | |
+| PROJ-17 | Evaluate once and reuse the report inventory | Product | Roadmap | |
 
 **Build order:**
 ```
 P0: PROJ-1 → PROJ-2 → PROJ-4 → PROJ-5 → PROJ-6 → PROJ-7
 P1: PROJ-3 (after PROJ-6) ∥ PROJ-8 (after PROJ-5 to PROJ-7) → PROJ-9 (after PROJ-7) → PROJ-10 (after PROJ-3, PROJ-9)
 P2: PROJ-15 (after PROJ-8, PROJ-9) ∥ PROJ-11 (after PROJ-7, PROJ-9, PROJ-13 and the off-core release with off-core PROJ-19) → PROJ-12 (after PROJ-8, PROJ-11, PROJ-13) ∥ PROJ-13 (after PROJ-7 to PROJ-9, PROJ-15) → PROJ-14 (after PROJ-9, PROJ-11)
+Follow-up: PROJ-16 (after PROJ-11) → PROJ-17 (after PROJ-7 and PROJ-16)
 Product features start as soon as PROJ-2 is done and off-core 0.2.0 is on Maven Central.
 ```
 
-Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4, 5 · PROJ-7 ← 2, 4, 5, 6 · PROJ-8 ← 2, 4, 5, 6, 7 · PROJ-9 ← 2, 6, 7 · PROJ-10 ← 2, 3, 9 · PROJ-11 ← 2, 4, 5, 6, 7, 9, 13, 15, off-core PROJ-19 released · PROJ-12 ← 2, 4, 5, 6, 7, 8, 11, 13 · PROJ-13 ← 2, 3, 4, 5, 6, 7, 8, 9, 15 · PROJ-14 ← 2, 4, 5, 6, 7, 9, 11 · PROJ-15 ← 2, 4, 5, 7, 8, 9
+Dependencies in detail (each spec's own Dependencies section decides; check it before every handover): PROJ-2 ← 1 · PROJ-3 ← 2, 4, 5, 6 · PROJ-4 ← 2, off-core 0.2.0 · PROJ-5 ← 4 · PROJ-6 ← 2, 4, 5 · PROJ-7 ← 2, 4, 5, 6 · PROJ-8 ← 2, 4, 5, 6, 7 · PROJ-9 ← 2, 6, 7 · PROJ-10 ← 2, 3, 9 · PROJ-11 ← 2, 4, 5, 6, 7, 9, 13, 15, off-core PROJ-19 released · PROJ-12 ← 2, 4, 5, 6, 7, 8, 11, 13 · PROJ-13 ← 2, 3, 4, 5, 6, 7, 8, 9, 15 · PROJ-14 ← 2, 4, 5, 6, 7, 9, 11 · PROJ-15 ← 2, 4, 5, 7, 8, 9 · PROJ-16 ← 7, 11 · PROJ-17 ← 7, 16
 
 PROJ-10 (release) is specified as soon as PROJ-9 is, so that the release path is tested long before the first real tag.
 
