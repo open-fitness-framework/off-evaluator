@@ -21,7 +21,7 @@ Next free ID: PROJ-18
 | PROJ-13 | Application observability: JSON log lines with `X-Request-Id` (taken over or generated, forwarded to the OFC only) and an event catalogue in resources that a test enforces, `sub` only on policy changes, stack frames without messages, Prometheus metrics on a management port (off by default), idle RSS at most 256 MiB tested | Product | Done | [PROJ-13-observability](PROJ-13-observability/) |
 | PROJ-14 | Specification examples end to end: a non-required CI workflow `examples` against off-catalogue v0.1.1's example environment (examples of off-specification `6caf96d`, two pinned checkouts, nothing copied): the six documented requests through `POST /v1/evaluations` and `POST /v1/evaluations:build`, compared with the expected decisions, the clinical-trial requests as `UNSUPPORTED_EXTENSION`; a pinned trust policy matched by digest within the organisation (amends PROJ-7, PROJ-9) | Product | Done | [PROJ-14-specification-examples](PROJ-14-specification-examples/) |
 | PROJ-15 | Policy CLI: `ova policy validate` and `diff` offline, `draft` and `publish` through a running OVA's API (`--api`, `--token-file`), split off from PROJ-9 | Product | Done | [PROJ-15-policy-cli](PROJ-15-policy-cli/) |
-| PROJ-16 | Verify complete discovery and replay | Product | Roadmap | |
+| PROJ-16 | Verify complete discovery and replay | Product | Planned | [PROJ-16-discovery-replay-regression](PROJ-16-discovery-replay-regression/) |
 | PROJ-17 | Evaluate once and reuse the report inventory | Product | Roadmap | |
 
 **Build order:**
