@@ -72,7 +72,7 @@
     <jdbi.version>3.55.0</jdbi.version>
     <flyway.version>13.13.0</flyway.version>
     <slf4j.version>2.0.20</slf4j.version>
-    <logback.version>1.6.8</logback.version>
+    <logback.version>1.6.10</logback.version>
     <prometheus-metrics.version>1.10.0</prometheus-metrics.version>
 
     <!-- Pinned for dependency convergence: Jetty 12 (through Javalin) asks for two versions -->
