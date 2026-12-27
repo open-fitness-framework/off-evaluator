@@ -409,7 +409,7 @@ final class BuildAndEvaluateCommand implements Callable<Integer> {
       }
       lines.add(line);
     }
-    return lines;
+    return List.copyOf(lines);
   }
 
   private static List<String> issuers(List<OpenTrust.IssuerOutcome> issuers) {
@@ -424,7 +424,7 @@ final class BuildAndEvaluateCommand implements Callable<Integer> {
       }
       lines.add(line);
     }
-    return lines;
+    return List.copyOf(lines);
   }
 
   /** AC-19: an existing regular file that may be written, or a new one in a writable folder. */
