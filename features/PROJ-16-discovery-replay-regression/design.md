@@ -52,3 +52,8 @@ At the load from the spec (a few signed reports over several pages):
 - **Decision:** extend the two existing test classes and their set-up | **Simpler alternative:** strengthen the existing single-page replay test in place | **Why not enough:** it lists one report on one page, so it never covers later-page evidence (AC-2, AC-3). A new class would only copy the server set-up. (2026-12-27)
 - **Decision:** a small whole-document comparison in the server test | **Simpler alternative:** reuse the comparison of the end-to-end module | **Why not enough:** it belongs to another module's tests and deliberately ignores the evaluator and the request reference, which AC-3 includes. (2026-12-27)
 - **Decision:** keep the scenario in the in-process HTTP tests | **Simpler alternative:** none; the alternative is adding it to the end-to-end tests against the image | **Why not enough:** the same code is covered in every build without Docker, so a second copy would add cost and no criterion asks for it. (2026-12-27)
+
+## Implementation
+- **Core (`RequestBuilderTest`):** six listed items on three pages (one not yet valid, one digest listed twice on different pages, one valid from `evaluatedAt` itself, one withdrawn, one negative), compared with the exact expected pins in every rotated listing order; plus the check that a missing later-page pin is noticed.
+- **Server (`BuildApiTest`):** the pair of builds with and without the later-page negative report, the replay with the whole decision compared, the check that a changed trace entry is noticed, and an unreadable second page.
+- **Deviations from the plan:** none. No product code changed.
