@@ -1,6 +1,7 @@
 package org.openfitnessframework.off.evaluator.server.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.openfitnessframework.off.evaluator.server.TestGateway.claims;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -25,6 +26,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.openfitnessframework.off.core.canon.Jcs;
+import org.openfitnessframework.off.core.json.OffJson;
 import org.openfitnessframework.off.core.model.ArtifactRef;
 import org.openfitnessframework.off.core.model.Evaluator;
 import org.openfitnessframework.off.evaluator.build.BuildPolicies;
@@ -55,6 +58,8 @@ import org.openfitnessframework.off.evaluator.server.gateway.GatewaySettings;
 import org.openfitnessframework.off.evaluator.server.gateway.TokenVerifier;
 import org.openfitnessframework.off.evaluator.server.metrics.OvaMetrics;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** PROJ-11 over HTTP against an in-process stub OFC, every answer validated against the API. */
 class BuildApiTest {
@@ -529,6 +534,145 @@ class BuildApiTest {
     assertThat(scraped)
         .contains("ova_discovery_searches_total{result=\"ok\",target=\"profiles\"}")
         .contains("ova_discovery_searches_total{result=\"ok\",target=\"reports\"}");
+  }
+
+  // --- PROJ-16: later-page evidence and its replay ---------------------------------------------
+
+  private static final String NEGATIVE = "https://validator.example/reports/negative";
+
+  /** Two passing reports on the first page; on the second the negative one, if any, and another. */
+  private static @Nullable String listOverTwoPages(boolean withNegative) {
+    ofc.pageSize = 2;
+    ofc.listReport(appendix.report("https://validator.example/reports/p1"), VALID_FROM, null);
+    ofc.listReport(appendix.report("https://validator.example/reports/p2"), VALID_FROM, null);
+    String hex =
+        withNegative
+            ? ofc.listReport(
+                appendix.report(NEGATIVE, "900", "1000", "0.900", appendix.signer),
+                VALID_FROM,
+                null)
+            : null;
+    ofc.listReport(appendix.report("https://validator.example/reports/p3"), VALID_FROM, null);
+    return hex;
+  }
+
+  /** The answer of a build that read two pages. */
+  private static JsonNode builtFromTwoPages(String token) {
+    ApiHarness.Answer answer = build(token, body(pinnedProfile(), policyById()));
+    assertThat(answer.status()).as(text(answer)).isEqualTo(200);
+    JsonNode body = answer.json();
+    assertThat(body.path("record").path("discovery").path("reports").path("pages").asInt())
+        .isEqualTo(2);
+    return body;
+  }
+
+  private static JsonNode requirement(JsonNode decision, String id) {
+    for (JsonNode requirement : decision.path("requirementResults")) {
+      if (requirement.path("id").asString().equals(id)) {
+        return requirement;
+      }
+    }
+    throw new AssertionError("no requirement " + id + " in " + decision);
+  }
+
+  private static ObjectNode traceOf(JsonNode requirement, String report) {
+    for (JsonNode entry : requirement.path("acceptedTrace")) {
+      if (entry.path("report").asString().equals(report)) {
+        return (ObjectNode) entry;
+      }
+    }
+    throw new AssertionError("no accepted trace of " + report + " in " + requirement);
+  }
+
+  /** PROJ-11, AC-25: equal but for {@code id}, {@code decidedAt} and the first limitation. */
+  private static void assertSameDecision(JsonNode replayed, JsonNode built) {
+    assertThat(comparable(replayed)).isEqualTo(comparable(built));
+  }
+
+  private static ObjectNode comparable(JsonNode decision) {
+    ObjectNode copy = (ObjectNode) decision.deepCopy();
+    assertThat(copy.remove("id")).isNotNull();
+    assertThat(copy.remove("decidedAt")).isNotNull();
+    assertThat(((ArrayNode) copy.path("limitations")).remove(0)).isNotNull();
+    return copy;
+  }
+
+  @Test
+  void proj16Ac2ANegativeReportOnALaterPageTurnsFitIntoNotAssessable() {
+    String org = org();
+    publish(org, appendix.policy);
+    String token = evaluator(org);
+
+    listOverTwoPages(false);
+    JsonNode without = builtFromTwoPages(token);
+    assertThat(without.path("decision").path("result").asString()).isEqualTo("FIT");
+    assertThat(without.path("request").path("reportResources")).hasSize(3);
+
+    ofc.reports.clear();
+    String negative = listOverTwoPages(true);
+    JsonNode with = builtFromTwoPages(token);
+
+    JsonNode decision = with.path("decision");
+    assertThat(decision.path("result").asString()).isEqualTo("NOT_ASSESSABLE");
+    assertThat(with.path("request").path("reportResources")).hasSize(4);
+    assertThat(with.path("request").path("reportResources"))
+        .filteredOn(pin -> pin.path("digest").path("value").asString().equals(negative))
+        .singleElement()
+        .extracting(pin -> pin.path("id").asString())
+        .isEqualTo(ofc.base() + "artifacts/sha256/" + negative);
+    JsonNode affected = requirement(decision, "height-completeness");
+    assertThat(affected.path("outcome").asString()).isEqualTo("CONFLICT");
+    assertThat(affected.path("reasons").valueStream().map(JsonNode::asString))
+        .containsExactly("CONFLICTING_EVIDENCE");
+    assertThat(traceOf(affected, NEGATIVE).path("predicate").asString()).isEqualTo("FAIL");
+    assertThat(requirement(decision, "schema").path("outcome").asString()).isEqualTo("PASS");
+  }
+
+  @Test
+  void proj16Ac3AndAc4TheReplayOfAMultiPageBuildGivesTheWholeDecisionAgain() {
+    String org = org();
+    publish(org, appendix.policy);
+    String token = evaluator(org);
+    listOverTwoPages(true);
+    JsonNode body = builtFromTwoPages(token);
+    JsonNode built = body.path("decision");
+    byte[] jcs =
+        Jcs.write(OffJson.parse(ApiHarness.JSON.writeValueAsBytes(body.path("request"))).value())
+            .value();
+    assertThat(built.path("request").path("digest").path("value").asString())
+        .isEqualTo(Appendix.sha(jcs).value());
+
+    ApiHarness.Answer answer = api.post(EVALUATIONS, EVALUATIONS, token, "application/json", jcs);
+
+    assertThat(answer.status()).as(text(answer)).isEqualTo(200);
+    JsonNode replayed = answer.json().path("decision");
+    assertThat(replayed.path("limitations").get(0).asString())
+        .isEqualTo("Submitted-only evidence set; no discovery was performed.");
+    assertSameDecision(replayed, built);
+
+    // AC-4: a change to one trace entry alone is noticed, though the result stays the same
+    JsonNode changed = replayed.deepCopy();
+    traceOf(requirement(changed, "height-completeness"), NEGATIVE).put("predicate", "PASS");
+    assertThat(changed.path("result")).isEqualTo(built.path("result"));
+    assertThatThrownBy(() -> assertSameDecision(changed, built)).isInstanceOf(AssertionError.class);
+  }
+
+  @Test
+  void proj16Ec1ALaterPageThatCannotBeReadIs503WithoutADecision() {
+    String org = org();
+    publish(org, appendix.policy);
+    listOverTwoPages(true);
+    ofc.override(
+        "/ofc/v1/reports?assetId=https%3A%2F%2Fdata.city.example%2Fbuildings"
+            + "&withdrawn=include&limit=1000&cursor=c%3D2",
+        StubOfc.Canned.of(500, "{}"));
+
+    ApiHarness.Answer answer = build(evaluator(org), body(pinnedProfile(), policyById()));
+
+    assertThat(answer.status()).as(text(answer)).isEqualTo(503);
+    assertThat(answer.code()).isEqualTo("OFC_UNAVAILABLE");
+    assertThat(answer.header("Retry-After")).isEqualTo(BuildApi.RETRY_AFTER_OFC);
+    assertThat(answer.json().has("decision")).isFalse();
   }
 
   @Test
