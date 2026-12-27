@@ -1,6 +1,7 @@
 package org.openfitnessframework.off.evaluator.build;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
@@ -12,6 +13,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -391,6 +393,77 @@ class RequestBuilderTest {
     BuildOutcome.Decided second = decided(build(builder(), body(pinnedProfile(), "")));
     assertThat(requestBytes(second)).isEqualTo(requestBytes(first));
     assertThat(second.decided().decision().result()).isEqualTo(first.decided().decision().result());
+  }
+
+  /**
+   * PROJ-16, AC-1: six listed items on three pages, with an eligible report on each page, a report
+   * that is not yet valid and one digest listed twice on different pages.
+   *
+   * @return the pins the fixture must give, derived from the report bytes, in digest order
+   */
+  private List<ArtifactRef> listOverThreePages() {
+    ofc.pageSize = 2;
+    byte[] passing = appendix.report("https://validator.example/reports/passing");
+    byte[] boundary = appendix.report("https://validator.example/reports/boundary");
+    byte[] withdrawn = appendix.report("https://validator.example/reports/withdrawn");
+    byte[] negative =
+        appendix.report(
+            "https://validator.example/reports/negative", "900", "1000", "0.900", appendix.signer);
+    // page 1
+    ofc.listReport(passing, "2026-11-02T10:00:00Z", null);
+    ofc.listReport(
+        appendix.report("https://validator.example/reports/later"), "2026-11-28T12:00:01Z", null);
+    // page 2: the first report again, and one valid from evaluatedAt itself (EC-2)
+    ofc.listReport(passing, "2026-11-02T10:00:00Z", null);
+    ofc.listReport(boundary, "2026-11-28T12:00:00Z", null);
+    // page 3
+    ofc.listReport(negative, "2026-11-02T10:00:00Z", null);
+    ofc.listReport(withdrawn, "2026-11-02T10:00:00Z", "2026-11-20T10:00:00Z");
+    return List.of(passing, boundary, withdrawn, negative).stream()
+        .map(Digests::sha256)
+        .map(digest -> new ArtifactRef(ofc.base() + "artifacts/sha256/" + digest.value(), digest))
+        .sorted(Comparator.comparing(ref -> ref.digest().value()))
+        .toList();
+  }
+
+  private static void assertExactPins(BuildOutcome.Decided built, List<ArtifactRef> expected) {
+    assertThat(request(built).reportResources()).containsExactlyElementsOf(expected);
+  }
+
+  @Test
+  void proj16Ac1EveryEligibleReportOfAllPagesIsPinnedOnceInDigestOrder() throws Exception {
+    List<ArtifactRef> expected = listOverThreePages();
+
+    BuildOutcome.Decided first = decided(build(builder(), body(pinnedProfile(), "")));
+
+    assertExactPins(first, expected);
+    assertThat(first.discovery().pages()).isEqualTo(3);
+    assertThat(first.discovery().listed()).isEqualTo(6);
+    assertThat(first.discovery().notYetValid()).isEqualTo(1);
+
+    // the same reports in every rotated listing order, so that each one is listed on each page
+    for (int i = 1; i < ofc.reports.size(); i++) {
+      ofc.reports.add(ofc.reports.removeFirst());
+      BuildOutcome.Decided again = decided(build(builder(), body(pinnedProfile(), "")));
+      assertThat(again.discovery().pages()).isEqualTo(3);
+      assertExactPins(again, expected);
+      assertThat(requestBytes(again)).isEqualTo(requestBytes(first));
+    }
+  }
+
+  @Test
+  void proj16Ac4TheExactPinCheckFailsOnAMissingLaterPagePin() throws Exception {
+    List<ArtifactRef> expected = listOverThreePages();
+    // the last page is still read, for the report listed after the omitted one
+    String missing = ofc.reports.remove(4).digest();
+
+    BuildOutcome.Decided built = decided(build(builder(), body(pinnedProfile(), "")));
+
+    assertThat(built.discovery().pages()).isEqualTo(3);
+    assertThatThrownBy(() -> assertExactPins(built, expected))
+        .isInstanceOf(AssertionError.class)
+        .hasMessageContaining("could not find the following elements")
+        .hasMessageContaining(missing);
   }
 
   @Test
