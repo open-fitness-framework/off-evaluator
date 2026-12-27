@@ -63,7 +63,7 @@
       0.3.0 (caller-stated evidence set, lower memory per evaluation) for PROJ-11.
     -->
     <off-core.version>0.3.0</off-core.version>
-    <jackson.version>3.3.0</jackson.version>
+    <jackson.version>3.3.1</jackson.version>
     <jspecify.version>1.0.1</jspecify.version>
     <javalin.version>7.3.0</javalin.version>
     <picocli.version>4.7.7</picocli.version>
